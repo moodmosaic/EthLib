@@ -1,3 +1,4 @@
+import Support.Coverage
 import Property.Rpc.Getters
 import Property.Rpc.Call
 import Property.Rpc.Wire
@@ -21,7 +22,8 @@ def main (args : List String) : IO UInt32 := do
   let oracle ← Oracle.start "rpc"
   let keys := (((← askIO oracle ["keys"]).splitOn ",").filterMap (vector? 20)).toArray
   if keys.size ≠ 8 then throw (IO.userError "the oracle gave no keys")
-  let ok ← checkGroup "rpc" [
+  -- A run below 1,000 cases counts each class and asks no minimum (`Support/Coverage.lean`).
+  let ok ← checkGroup "rpc" (minimumsOfLongRuns cases [
     ("fee history: eth_feeHistory is the model's", (feeHistory oracle).withTests cases),
     ("logs: eth_getLogs is a scan of the receipts", (getLogs oracle).withTests cases),
     ("getters: blocks, transactions, receipts and raw forms", (getters oracle).withTests cases),
@@ -47,7 +49,7 @@ def main (args : List String) : IO UInt32 := do
     ("scenario: a node under commands answers as the model", nodeScenario oracle (cases / 2)),
     ("era1: a file reads back, and a fault is refused", (era1File oracle).withTests cases),
     ("era1: the limit of 8192 blocks", (era1Limit oracle).withTests 6),
-    ("errors: an error shows its constructor and its named values", errorFormat.withTests cases)]
+    ("errors: an error shows its constructor and its named values", errorFormat.withTests cases)])
     (← Selection.fromEnv)
   -- What EthLib does not do as its text says: each property fails by design.
   let found ← checkGroup "rpc: findings" [
