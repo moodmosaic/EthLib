@@ -208,7 +208,7 @@ where
 
 /-- What a transaction reads of the model, one word for each account.
 
-The word holds the account, and whether it has storage and is alive.
+The word holds the account, and whether it is alive.
 
 For each key it holds the storage word, the word before the transaction, and the transient word. -/
 def TrackerModel.reads (m : TrackerModel) : List String :=
@@ -216,12 +216,11 @@ def TrackerModel.reads (m : TrackerModel) : List String :=
     let account := match m.now.account a with
       | some x => s!"{x.nonce}/{x.balance}/{x.code}"
       | none => "none"
-    let hasStorage := m.now.storage.any (·.1.1 == a)
     let alive := (m.now.account a).any (· != ⟨0, 0, 0⟩)
     let keys := (List.range slots.length).map fun k =>
       let original := if m.created.contains a then 0 else m.start.slot a k
       s!"{m.now.slot a k},{original},{(m.now.transient.lookup (a, k)).getD 0}"
-    ";".intercalate ([account, toString hasStorage, toString alive] ++ keys)
+    ";".intercalate ([account, toString alive] ++ keys)
 
 /-- An account of the tests. -/
 def genAccountIndex : Gen Nat := Gen.nat (.constant 0 (addresses.length - 1))
@@ -366,8 +365,7 @@ def Tracker.reads (t : Tracker) : List String :=
     let keys := slots.map fun key =>
       s!"{(t.tx.getStorage address key).toNat},{(t.tx.getStorageOriginal address key).toNat},\
         {(t.tx.getTransientStorage address key).toNat}"
-    ";".intercalate ([account, toString (t.tx.accountHasStorage address),
-      toString (t.tx.isAccountAlive address)] ++ keys)
+    ";".intercalate ([account, toString (t.tx.isAccountAlive address)] ++ keys)
 
 /-- The accounts and the storage of a state, in the words of the model with no transaction. -/
 def stateWords (state : State) : List String :=
@@ -518,7 +516,7 @@ structure Step where
 `check` is the rule of the model, and `next` is the step of the model.
 
 So a command is generated for the accounts and the snapshots that the commands before it leave. -/
-def stepCommand {κ : Type} (op : κ → Op) (gen : TrackerModel → Gen κ) :
+@[instance_reducible] def stepCommand {κ : Type} (op : κ → Op) (gen : TrackerModel → Gen κ) :
     Command κ Beside BesideContext IO where
   check ctx c s := opAllowed (s.modelAt ctx) (op c)
   apply ctx c := runBeside ctx (op c)
@@ -664,13 +662,16 @@ def accountProofs : Property IO := propertyM do
     (2, Gen.shuffle (List.range slots.length))])
   let tamper ← forAll (Gen.element [Tamper.nonce, .balance, .codeHash, .storageHash, .slotValue 0,
     .slotValue 1, .slotKey 0, .slotKey 1, .swapSlotProofs, .swapSlotProofs])
+  -- A key carries the form in which the answer gives it back, which no check reads.
+  let asBytes ← forAll Gen.bool
   pure do
     let tracker := (ops.foldl (Tracker.step model.fork) .empty).step model.fork .endTransaction
     let final := (ops.foldl TrackerModel.step model).step .endTransaction
     let state := tracker.tx.parent.applyChanges
     let .ok stateRootHash := stateRoot keccak256 state | failWith "no state root"
     let address := addressAt account
-    let .ok answer := AccountProof.ofState keccak256 state address (keys.map slotAt)
+    let .ok answer := AccountProof.ofState keccak256 state address
+        (keys.map fun k => ⟨slotAt k, asBytes⟩)
       | failWith "no answer"
     let exists_ := (final.now.account account).isSome
     let truth : AccountOutcome := if exists_ then
@@ -697,7 +698,7 @@ def accountProofs : Property IO := propertyM do
     let other : Hash32 := Vector.replicate 32 0x5a
     let bump (s : StorageProof) : StorageProof := { s with value := s.value + 1 }
     let rekey (s : StorageProof) : StorageProof :=
-      { s with key := if s.key == slotAt 0 then slotAt 1 else slotAt 0 }
+      { s with key := { s.key with slot := if s.key.slot == slotAt 0 then slotAt 1 else slotAt 0 } }
     let changed : Option AccountProof := match tamper with
       | .nonce => some { answer with nonce := answer.nonce + 1 }
       | .balance => some { answer with balance := answer.balance + 1 }
@@ -711,7 +712,7 @@ def accountProofs : Property IO := propertyM do
         -- Another key reads another slot, and the answer is false when the two words differ.
         match answer.storageProof[i]? with
         | some s =>
-          if state.getStorage address (rekey s).key != s.value then
+          if state.getStorage address (rekey s).key.slot != s.value then
             some { answer with storageProof := answer.storageProof.modify i rekey }
           else none
         | none => none
@@ -747,11 +748,12 @@ See the findings. -/
 def emptyStorageAnswer : Property IO := pureIO do
   let balance ← forAll (Gen.nat (.constant 1 100))
   let key ← forAll genSlotIndex
+  let asBytes ← forAll Gen.bool
   let address := addressAt 1
   let tracker := (Tracker.empty.step .fusaka (.setBalance 1 balance)).step .fusaka .endTransaction
   let state := tracker.tx.parent.applyChanges
   let .ok stateRootHash := stateRoot keccak256 state | failWith "no state root"
-  let .ok answer := AccountProof.ofState keccak256 state address [slotAt key]
+  let .ok answer := AccountProof.ofState keccak256 state address [⟨slotAt key, asBytes⟩]
     | failWith "no answer"
   let geth := { answer with
     storageProof := answer.storageProof.map fun (s : StorageProof) => { s with proof := [] } }

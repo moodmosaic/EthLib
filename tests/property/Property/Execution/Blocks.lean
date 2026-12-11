@@ -389,7 +389,7 @@ def checkPair (c : HeaderPair) : Option (Except BlockError Unit) :=
         ← Codec.decode (enc (c.child.item c.fork.1)))
     match decoded with
     | .error _ => none
-    | .ok (p, child) => some (checkHeader h p child)
+    | .ok (p, child) => some (checkHeaderWithoutSeal h p child)
   else none
 
 /-- EthLib accepts a header after its parent exactly when execution-specs does, the seal aside.
@@ -706,7 +706,8 @@ def requestsHashOf (oracle : Oracle) : Property IO := propertyM do
 def genDepositData : Gen ByteArray := do
   let body ← genBytesN 576
   let word (position value : Nat) (data : ByteArray) : ByteArray :=
-    (natToBytes 32 value).zipIdx.foldl (fun data (byte, i) => data.set! (position + i) byte) data
+    (ByteOrder.toBE 32 value).toList.zipIdx.foldl
+      (fun data (byte, i) => data.set! (position + i) byte) data
   let right := [(0, 160), (32, 256), (64, 320), (96, 384), (128, 512), (160, 48), (256, 32),
     (320, 8), (384, 96), (512, 8)].foldl (fun data (position, value) => word position value data)
     body
@@ -868,11 +869,28 @@ instance : Repr OmmersCase where
   reprPrec c _ := s!"{c.fork.2} {repr c.picks} hash {c.rightHash} holders \
     {(c.chain.map fun b => b.2.length)}"
 
-/-- A chain of nine blocks where some hold an ommer, and up to three candidates for the next. -/
+/-- The block of the DAO Fork on mainnet, where the reference has the fork. -/
+def mainnetDaoBlock : Nat := 1920000
+
+/-- A chain of nine blocks where some hold an ommer, and up to three candidates for the next.
+
+At the DAO Fork the chain starts at the block of the fork on mainnet or later.
+
+Three times in four it starts within the first four blocks of the fork.
+
+The first ten blocks of the fork carry the extra data of EIP-779, which half the chains have. -/
 def genOmmersCase : Gen OmmersCase := do
   let fork ← genWorkFork
   let root ← genRawHeader fork.1
   let root := { root with number := root.number + 1, gasLimit := max root.gasLimit 5000 }
+  let marked ← Gen.bool
+  let near ← Gen.frequency [(3, pure true), (1, pure false)]
+  let root := if fork.1 == .daoFork then
+      { root with
+        number := if near then mainnetDaoBlock + root.number % 4
+          else root.number + mainnetDaoBlock - 1
+        extraData := if marked then "dao-hard-fork".toUTF8 else root.extraData }
+    else root
   let holders ← Gen.list (.singleton 9) (Gen.frequency [(1, pure false), (1, pure true)])
   let chain := (List.range 8).foldl (fun (chain : List (RawHeader × List RawHeader)) i =>
       -- The block `i + 1` may hold a sibling of its parent, a child of the block `i - 1`.
@@ -950,8 +968,13 @@ def ommersValid (oracle : Oracle) : Property IO := propertyM do
     match decoded with
     | .error _ => failWith "EthLib does not decode a header"
     | .ok (recent, header, ommers) =>
-      -- A chain that activates no fork by number, so that no rule of the DAO Fork applies.
-      let config : ChainConfig := ⟨1, Vector.replicate 20 0, [], []⟩
+      -- A chain that has the fork of the case at every block of the case.
+      --
+      -- EthLib asks each ommer to be at the fork that the chain activates at its number.
+      --
+      -- The DAO Fork is at its block on mainnet, where the reference asks its extra data.
+      let first := if fork == .daoFork then mainnetDaoBlock else 0
+      let config : ChainConfig := ⟨1, Vector.replicate 20 0, [(fork, .block first)], []⟩
       let result := validateOmmers config false recent header ommers
       annotate s!"EthLib: {repr result}"
       labelFork c.fork.1
@@ -962,6 +985,11 @@ def ommersValid (oracle : Oracle) : Property IO := propertyM do
         | .error error => s!"verdict: invalid, {errorName error}")
       coverMin 7 "valid, with an ommer" (result.isOk && !ommers.isEmpty)
       coverMin 1 "valid, with two ommers" (result.isOk && ommers.length = 2)
+      coverMin 1 "an ommer in the ten blocks of the DAO Fork" (fork == .daoFork &&
+        ommers.any fun ommer => ommer.2.number < mainnetDaoBlock + 10)
+      classify "an ommer in the two blocks after the ten of the DAO Fork" (fork == .daoFork &&
+        ommers.any fun ommer => mainnetDaoBlock + 10 ≤ ommer.2.number ∧
+          ommer.2.number < mainnetDaoBlock + 12)
       for pick in c.picks do
         label (match pick with
           | .uncle parent _ => if 2 ≤ parent ∧ parent ≤ 7 then "pick: a fresh ommer in range"
