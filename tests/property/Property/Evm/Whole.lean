@@ -242,7 +242,7 @@ def wholeProgram (oracle : Oracle) (counts : IO.Ref OpCounts) (asked : Bool)
 def glamsterdamNames : List String := ["status", "gas left", "state gas left", "output", "refund",
   "logs", "accounts to delete", "state", "account reads", "storage reads", "transient storage"]
 
-/-- A call at Glamsterdam leaves what the branch `forks/amsterdam` of the reference leaves.
+/-- A call at Glamsterdam leaves what the branch of the reference leaves.
 
 This covers the status, the gas left, the state gas left of EIP-8037, the output and the refund.
 

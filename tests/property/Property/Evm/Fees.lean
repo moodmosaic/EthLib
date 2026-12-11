@@ -124,10 +124,10 @@ def fakeExponential (oracle : Oracle) : Property IO := propertyM do
 /-- A parent's excess and blob gas around the target and the maximum of a fork. -/
 def genBlobParent (schedule : BlobSchedule) : Gen (Nat × Nat) := do
   let blob := BlobBaseFee.GAS_PER_BLOB
-  let used ← Gen.frequency [(4, (· * blob) <$> Gen.nat (.constant 0 schedule.max)),
-    (1, genNear (schedule.target * blob))]
+  let used ← Gen.frequency [(4, (· * blob) <$> Gen.nat (.constant 0 schedule.max.toNat)),
+    (1, genNear (schedule.target.toNat * blob))]
   -- An excess of twenty update fractions gives a price in the hundreds of millions.
-  let excess ← Gen.frequency [(2, genNear (schedule.target * blob - used)),
+  let excess ← Gen.frequency [(2, genNear (schedule.target.toNat * blob - used)),
     (2, (· * blob) <$> Gen.nat (.linear 0 400)), (1, Gen.nat (.exponential 0 (2 ^ 31))),
     (3, Gen.nat (.linear 0 (20 * schedule.baseFeeUpdateFraction))), (1, pure 0)]
   pure (excess, used)
@@ -147,7 +147,7 @@ def blobGas (oracle : Oracle) (asked : Bool) : Property IO := propertyM do
         BlobBaseFee.BLOB_BASE_COST))])
     pure do
       let blob := BlobBaseFee.GAS_PER_BLOB
-      let target := blob * schedule.target
+      let target := blob * schedule.target.toNat
       let reserve := decide (BlobBaseFee.BLOB_BASE_COST * fee >
         blob * BlobBaseFee.getBaseFeePerBlobGas schedule excess)
       label s!"at {fork.2}"
@@ -156,7 +156,7 @@ def blobGas (oracle : Oracle) (asked : Bool) : Property IO := propertyM do
         else if excess + used = target then "at the target: the excess is 0"
         else "above the target: the rule of EIP-4844")
       classify "one below the target" (excess + used + 1 = target)
-      classify "the parent used the most blobs" (used = blob * schedule.max)
+      classify "the parent used the most blobs" (used = blob * schedule.max.toNat)
       classify "the parent used no blob" (used = 0)
       classify "an excess of 0 in the parent" (excess = 0)
       classify "the blob gas price is 1" (BlobBaseFee.getBaseFeePerBlobGas schedule excess = 1)
