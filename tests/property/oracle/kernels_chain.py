@@ -64,11 +64,10 @@ MAINNET = [
     ("bpo2", "time", 1_767_747_671),
 ]
 
-# Hoodi: the genesis file of eth-clients/hoodi, and EIP-7600 and EIP-7607 for the times.
-# The file is at the commit that the text of `ChainConfig.hoodi` pins.
-# That file ends at `bpo2Time`: the change before it removed `amsterdamTime`.
-# The Activation table of EIP-7773 has an empty row for Hoodi since 2026-11-18.
-# So Glamsterdam has no activation on Hoodi.
+# Hoodi: the genesis file of eth-clients/hoodi, and EIP-7600 and EIP-7607 for the times to BPO2.
+# The file is at the commit that `tests/sources.toml` pins for eth-clients/hoodi.
+# It schedules Glamsterdam: its `amsterdamTime` is 1797361944.
+# The Activation table of EIP-7773 has an empty row for Hoodi, so the file alone gives that time.
 HOODI = [
     ("frontier", "block", 0),
     ("homestead", "block", 0),
@@ -87,6 +86,7 @@ HOODI = [
     ("fusaka", "time", 1_761_677_592),
     ("bpo1", "time", 1_762_365_720),
     ("bpo2", "time", 1_762_955_544),
+    ("glamsterdam", "time", 1_797_361_944),
 ]
 
 NETWORKS = {"mainnet": (1, MAINNET), "hoodi": (560048, HOODI)}
