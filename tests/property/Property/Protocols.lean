@@ -25,10 +25,10 @@ def main (args : List String) : IO UInt32 := do
   let only := (← IO.getEnv "PROTOCOLS_GROUP").map (·.splitOn ",")
   let selection ← Selection.fromEnv
   let oracle ← Oracle.start "protocols"
-  -- A minimum of coverage is set from runs of 1,000 cases, and a short run has only small cases.
+  -- A minimum is set from runs of 1,000 cases, and a run of a hundred misses one by its draw.
   --
-  -- So the scenarios ask for their minimums from 100 cases on.
-  let long := cases ≥ 100
+  -- So the scenarios ask for their minimums from 1,000 cases on.
+  let long := cases ≥ 1000
   let worlds := genWorld
   -- Four states of five have every field filled, and one of six has two validators of one key.
   let standin (calls : Calls) (genWords : Shape → Gen (List String)) (suffix : String := "") :=
