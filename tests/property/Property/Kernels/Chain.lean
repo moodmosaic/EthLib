@@ -5,7 +5,7 @@ import EthLib.Execution.Fees.BlobBaseFee
 /-!
 # Forks, chain configurations and blob schedules
 
-`Base/Fork.lean`, `Base/ChainConfig.lean` and the blob schedule of each fork.
+`Base/Fork.lean`, the files of `Base/ChainConfig/` and the blob schedule of each fork.
 
 The answers come from tables written from the EIPs in `oracle/kernels.py`, and from two models.
 
@@ -71,16 +71,10 @@ def genPoint (config : ChainConfig) : Gen (Nat × Nat) :=
 
 /-- The fork of a named network at a block is the reference's.
 
-The reference walks its own table of the activations, written from the EIPs.
-
-With `before`, the timestamps stay below it. -/
-def activeNamed (oracle : Oracle) (network : String) (config : ChainConfig)
-    (before : Option Nat := none) : Property IO :=
+The reference walks its own table of the activations, written from the EIPs and the genesis file. -/
+def activeNamed (oracle : Oracle) (network : String) (config : ChainConfig) : Property IO :=
   propertyM do
-    let (number, timestamp) ← forAll ((fun (n, t) =>
-      match before with
-      | some limit => (n, t % limit)
-      | none => (n, t)) <$> genPoint config)
+    let (number, timestamp) ← forAll (genPoint config)
     pure do
       let want ← oracle.ask ["active", network, toString number, toString timestamp]
       let got := (config.activeFork number timestamp).map Fork.name
@@ -95,22 +89,20 @@ def activeNamed (oracle : Oracle) (network : String) (config : ChainConfig)
         (number < 15537394 ∧ 1681338455 ≤ timestamp))
       got.getD "none" === want
 
-/-- The constants of a named network are the reference's.
-
-The activations of the forks in `without` are left out of the comparison. -/
-def networkConstants (oracle : Oracle) (network : String) (config : ChainConfig)
-    (without : List Fork := []) : Property IO := propertyM do
+/-- The constants of a named network are the reference's. -/
+def networkConstants (oracle : Oracle) (network : String) (config : ChainConfig) :
+    Property IO := propertyM do
   pure do
     let want ← oracle.ask ["network", network]
     let activation : Activation → String
       | .block n => s!"block:{n}"
       | .time t => s!"time:{t}"
-    let rows := (config.activations.filter fun (f, _) => !without.contains f).map fun (f, a) =>
-      s!"{f.name}={activation a}"
+    let rows := config.activations.map fun (f, a) => s!"{f.name}={activation a}"
     s!"{config.chainId.toNat} {(hex ⟨config.depositContractAddress.toArray⟩)} " ++
       " ".intercalate rows === want
     ensure (decide config.Ordered) "the configuration is not ordered"
-    ensure (ChainConfig.activationsOrdered config.activations) "a block fork follows a time fork"
+    ensure (ChainConfig.blockForksPrecedeTimeForks config.activations)
+      "a block fork follows a time fork"
     config.blobSchedules.length === 0
 
 /-- An activation: by block or by time, at a small value so that ties are common. -/
@@ -158,7 +150,7 @@ def activeGenerated : Property IO := pureIO do
   classify "a fork is never reached" (reached.length < activations.length)
   got === latest
   if decide config.Ordered then got === (reached.getLast?.map Prod.fst)
-  -- `Ordered` and `activationsOrdered`, each against its sentence.
+  -- `Ordered` and `blockForksPrecedeTimeForks`, each against its sentence.
   let pairs := activations.zipIdx.flatMap fun (x, i) =>
     (activations.drop (i + 1)).map fun y => (x, y)
   let le : Activation → Activation → Bool
@@ -167,7 +159,7 @@ def activeGenerated : Property IO := pureIO do
     | .time _, .block _ => false
     | .time s, .time t => s ≤ t
   decide config.Ordered === pairs.all fun (x, y) => x.1.ctorIdx < y.1.ctorIdx && le x.2 y.2
-  ChainConfig.activationsOrdered activations ===
+  ChainConfig.blockForksPrecedeTimeForks activations ===
     !(activations.any fun (f, a) => activations.any fun (g, b) =>
       (a matches .time _) && (b matches .block _) && f.ctorIdx < g.ctorIdx)
 
@@ -176,29 +168,33 @@ def genSchedule : Gen BlobSchedule := do
   let target ← Gen.nat (.constant 0 9)
   let more ← Gen.nat (.constant 0 9)
   let fraction ← Gen.nat (.constant 1 9)
-  if h : target ≤ target + more ∧ 0 < target + more + 1 ∧ 0 < fraction then
-    pure { target, max := target + more + 1, baseFeeUpdateFraction := fraction,
-           target_le_max := by omega, max_pos := h.2.1, baseFeeUpdateFraction_pos := h.2.2 }
-  else Gen.discard
+  -- The numbers keep every bound of a schedule, so none is refused.
+  match BlobSchedule.ofNat target (target + more + 1) fraction with
+  | .ok schedule => pure schedule
+  | .error _ => Gen.discard
 
 /-- The blob schedule of a chain at a block is the last one in its list that the block reached.
 
-Without one, it is the schedule of the fork. -/
+Without one, it is the schedule of the fork.
+
+The fork that a schedule is keyed by, if any, does not choose it. -/
 def blobScheduleAt : Property IO := pureIO do
-  let schedules ← forAll (Gen.list (.linear 0 6) (Gen.zip (genActivation 3) genSchedule))
+  let key : Gen (Option Fork) := Gen.frequency [(1, pure none), (2, some <$> genFork)]
+  let schedules ← forAll (Gen.list (.linear 0 6)
+    (Gen.zip key (Gen.zip (genActivation 3) genSchedule)))
   let (number, timestamp) ← forAll (Gen.zip (Gen.nat (.constant 0 7)) (Gen.nat (.constant 0 7)))
   let fork ← forAll (Gen.element (forks.filter (Fork.dencun ≤ ·)))
   let config : ChainConfig := { chainId := 1, depositContractAddress := Vector.replicate 20 0,
                                 activations := [], blobSchedules := schedules }
-  let want := schedules.foldl (fun (best : Option BlobSchedule) (a, s) =>
+  let want := schedules.foldl (fun (best : Option BlobSchedule) (_, a, s) =>
     let reached : Bool := match a with
       | .block n => n ≤ number
       | .time t => t ≤ timestamp
     if reached then some s else best) none
   classify "the chain sets a schedule" want.isSome
   classify "the chain sets none" want.isNone
-  classify "two reached schedules share an activation" (schedules.zipIdx.any fun ((a, _), i) =>
-    a.reached number timestamp && schedules.zipIdx.any fun ((b, _), j) => i != j && a == b)
+  classify "two reached schedules share an activation" (schedules.zipIdx.any fun ((_, a, _), i) =>
+    a.reached number timestamp && schedules.zipIdx.any fun ((_, b, _), j) => i != j && a == b)
   config.blobScheduleAt number timestamp === want
   if h : Fork.dencun ≤ fork then
     Execution.Fees.BlobBaseFee.chainBlobSchedule config fork number timestamp h ===

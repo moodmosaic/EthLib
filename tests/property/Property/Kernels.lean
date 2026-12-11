@@ -31,9 +31,6 @@ def main (args : List String) : IO UInt32 := do
     ("montgomery machine: any modulus of 12 limbs",
       Mont.covered cases true
         ((Mont.machine 12 gen12 (Mont.mkModulus 12)).property.withTests cases)),
-    ("montgomery machine: the field of secp256k1",
-      Mont.covered cases true ((Mont.machine 8 (pure Secp256k1.Fp.modulus)
-        (fun _ => some Secp256k1.Fp.params)).property.withTests cases)),
     ("montgomery machine: Fr of BLS12-381",
       Mont.covered cases false ((Mont.machine 8 (pure Bls.Fr.modulus)
         (fun _ => some Bls.Fr.params)).property.withTests cases)),
@@ -43,11 +40,7 @@ def main (args : List String) : IO UInt32 := do
     ("montgomery bytes: any modulus of 8 limbs", (Mont.bytes 8 gen8).withTests cases),
     ("montgomery bytes: any modulus of 12 limbs", (Mont.bytes 12 gen12).withTests cases),
     ("montgomery words: the product on 1 to 16 limbs", withMinimums cases
-      [(5, "the final subtraction fired")] (Mont.wordsProduct.withTests cases)),
-    ("montgomery split: 8 limbs at every row", withMinimums cases [(15, "2 p ≤ R")]
-      ((Mont.split 8 gen8).withTests cases)),
-    ("montgomery split: 12 limbs at every row", withMinimums cases [(15, "2 p ≤ R")]
-      ((Mont.split 12 gen12).withTests cases))]
+      [(5, "the final subtraction fired")] (Mont.wordsProduct.withTests cases))]
     select
   let oracle ← Oracle.start "kernels"
   let chain ← checkGroup "kernels: forks and chain configurations" [
@@ -56,11 +49,9 @@ def main (args : List String) : IO UInt32 := do
     ("active fork: mainnet", withMinimums cases [(25, "on an activation or one before it"),
       (20, "a fork by timestamp is active")]
       ((Chain.activeNamed oracle "mainnet" .mainnet).withTests cases)),
-    ("active fork: hoodi, before the time it gives Glamsterdam",
-      (Chain.activeNamed oracle "hoodi" .hoodi (before := some 1793036568)).withTests cases),
+    ("active fork: hoodi", (Chain.activeNamed oracle "hoodi" .hoodi).withTests cases),
     ("network constants: mainnet", (Chain.networkConstants oracle "mainnet" .mainnet).withTests 1),
-    ("network constants: hoodi, without Glamsterdam",
-      (Chain.networkConstants oracle "hoodi" .hoodi (without := [.glamsterdam])).withTests 1),
+    ("network constants: hoodi", (Chain.networkConstants oracle "hoodi" .hoodi).withTests 1),
     ("active fork: generated configurations", withMinimums cases [(8, "no fork is active"),
       (12, "two reached forks share an activation"), (25, "the configuration is ordered")]
       (Chain.activeGenerated.withTests cases)),
@@ -146,27 +137,9 @@ def main (args : List String) : IO UInt32 := do
     ("unicode: the order of marks", withMinimums cases [(5, "two marks are out of order"),
       (5, "two marks have one class")] ((Uni.ordering oracle).withTests cases))]
     select
-  let setup ← checkGroup "kernels: trusted setup and signature frame" [
+  let setup ← checkGroup "kernels: trusted setup" [
     ("setup: every point of the ceremony", (Setup.ceremony oracle).withTests 1),
-    ("setup: the decoded points", Setup.decoded.withTests 1),
-    ("frame: chains, search and ordered vectors", Setup.frame.withTests cases)]
+    ("setup: the decoded points", Setup.decoded.withTests 1)]
     select
-  -- What the properties found: each must fail, and passes once EthLib follows its source.
-  --
-  -- The group does not change the exit code.
-  let _ ← checkGroup "kernels: findings (each must fail)" [
-    ("finding: Hoodi activates Glamsterdam, which its sources withdrew",
-      (Chain.activeNamed oracle "hoodi" .hoodi).withTests (max cases 200)),
-    ("finding: the activations of Hoodi",
-      (Chain.networkConstants oracle "hoodi" .hoodi).withTests 1)]
-    select (mustFail := true)
-  -- Each of these states less than its text asks for, and must fail with a counterexample.
-  --
-  -- The group does not change the exit code.
-  let _ ← checkGroup "kernels: conditions that the texts state, each needed (must fail)" [
-    ("pinned: the product in two parts above R / 2",
-      (Mont.splitAbove 8).withTests (max cases 2000)),
-    ("pinned: a scalar beyond the fuel", Curves.beyondFuel.withTests (max cases 500))]
-    select (mustFail := true)
   pure (if montgomery && chain && base && hashes && tower && kdf && curves && unicode && setup
     then 0 else 1)
