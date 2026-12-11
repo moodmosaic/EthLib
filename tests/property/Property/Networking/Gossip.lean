@@ -79,28 +79,63 @@ def genData : Gen ByteArray :=
     (4, Snappy.Block.bytes <$> Snappy.genBlock.filter Snappy.Block.snapReads),
     (1, genBytes (.linear 0 20))]
 
-/-- The message ID is the specification's, with cramjam deciding what decompresses. -/
+/-- The payload cap of the mainnet configuration, `MAX_PAYLOAD_SIZE`, which the callers pass. -/
+def maxPayloadSize : Nat := 10485760
+
+/-- A payload cap: that of mainnet, or a small one that a generated payload may pass. -/
+def genCap : Gen Nat :=
+  Gen.frequency [(3, pure maxPayloadSize), (2, Gen.nat (.linear 0 200))]
+
+/-- The message ID is the specification's, with cramjam deciding what decompresses.
+
+EthLib documents one choice of its own, which the reference makes too.
+
+Data that decompresses to more than the payload cap is hashed as data that does not decompress. -/
 def messageIds (oracle : Oracle) : Property IO := propertyM do
   let fork ← forAll (Gen.element [Base.Fork.phase0, .altair, .bellatrix, .fusaka])
   let topic ← forAll (Gen.frequency [(3, genTopic), (1, pure "")])
   let data ← forAll genData
+  -- The size of the payload, so that the cap is often just at it or just below.
+  let size := ((Networking.Snappy.decompress data).toOption.map (·.size)).getD 0
+  let cap ← forAll (Gen.frequency [(3, pure maxPayloadSize), (1, pure size), (2, pure (size - 1)),
+    (1, Gen.nat (.linear 0 200))])
   pure do
-    hexv (Gossip.messageId fork topic.toUTF8 data) ===
-      (← oracle.ask ["message_id", if fork == .phase0 then "0" else "1", hex topic.toUTF8,
-        hex data])
+    let ask (cap : Nat) : TestT IO String :=
+      oracle.ask ["message_id", if fork == .phase0 then "0" else "1", hex topic.toUTF8, hex data,
+        toString cap]
+    let want ← ask cap
+    hexv (Gossip.messageId fork (UInt64.ofNat cap) topic.toUTF8 data) === want
+    cover 1 "the payload passes the cap, so the data is hashed as it is"
+      (want != (← ask maxPayloadSize))
+    classify "the payload has the size of the cap" (0 < size && size == cap)
 
 /-- A block with a padded preamble of six bytes gets another ID than the one cramjam gives. -/
 def messageIdPreamble (oracle : Oracle) : Property IO := propertyM do
   pure do
     let data : ByteArray := ⟨#[0x80, 0x80, 0x80, 0x80, 0x80, 0x00]⟩
-    hexv (Gossip.messageId .altair "t".toUTF8 data) ===
-      (← oracle.ask ["message_id", "1", hex "t".toUTF8, hex data])
+    hexv (Gossip.messageId .altair (UInt64.ofNat maxPayloadSize) "t".toUTF8 data) ===
+      (← oracle.ask ["message_id", "1", hex "t".toUTF8, hex data, toString maxPayloadSize])
+
+/-- Data that declares one byte more than the payload cap gets the ID that the source gives it.
+
+The rule of the message ID names no cap, so the reference is asked without one.
+
+EthLib hashes such data as data that does not decompress, and its docstring says so: finding 3. -/
+def messageIdPastCap (oracle : Oracle) : Property IO := propertyM do
+  let topic ← forAll genTopic
+  let data ← forAll genData
+  let size := ((Networking.Snappy.decompress data).toOption.map (·.size)).getD 0
+  pure do
+    -- Data of no payload, or data that does not decompress, passes no cap.
+    if size != 0 then
+      hexv (Gossip.messageId .altair (UInt64.ofNat (size - 1)) topic.toUTF8 data) ===
+        (← oracle.ask ["message_id", "1", hex topic.toUTF8, hex data, "-"])
 
 /-! ## Subnets -/
 
 /-- The stand-in shuffle of both sides: a rotation by the first eight bytes of the seed. -/
 def rotate (index count : UInt64) (seed : Base.Bytes32) : Except Unit UInt64 :=
-  let shift := Base.bytesToNat (seed.toList.take 8).reverse
+  let shift := Base.ByteOrder.ofBE (seed.toList.take 8).reverse
   .ok (UInt64.ofNat ((index.toNat + shift) % count.toNat))
 
 /-- The subnets of a node are those of `compute_subscribed_subnets`, for any parameters. -/
@@ -133,7 +168,9 @@ def genPrefix (size : Nat) : Gen (List UInt8) :=
     (1, pure (Snappy.preamble (2 + size / 128) size)),
     (1, Gen.element [[0x80], [], [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]])]
 
-/-- A payload of a request or a response reads as the consensus layer says, or is refused. -/
+/-- A payload of a request or a response reads as the consensus layer says, or is refused.
+
+Its length is within the bounds of its type and within the payload cap of the network. -/
 def reqResp (oracle : Oracle) : Property IO := propertyM do
   let chunks ← forAll (Snappy.genStream.filter fun cs => cs.all fun
     | .packed block _ => block.preambleWidth ≤ 5
@@ -144,37 +181,56 @@ def reqResp (oracle : Oracle) : Property IO := propertyM do
   let (low, high) ← forAll (Gen.zip
     (Gen.frequency [(4, pure 0), (1, (size + ·) <$> Gen.nat (.constant 0 1))])
     (Gen.frequency [(4, pure (2 ^ 40)), (1, (size + 1 - ·) <$> Gen.nat (.constant 0 2))]))
+  let cap ← forAll (Gen.frequency [(3, pure maxPayloadSize), (1, pure (size + 1)), (1, pure size),
+    (2, pure (size - 1))])
   pure do
     let bytes := (⟨header.toArray⟩ : ByteArray) ++ stream
     annotate s!"payload: {hex bytes}"
-    answer (ReqResp.decodePayload (UInt64.ofNat low) (UInt64.ofNat high) bytes) ===
-      verdict (← oracle.ask ["reqresp_payload", toString low, toString high, hex bytes])
+    let ask (cap : Nat) : TestT IO String :=
+      oracle.ask ["reqresp_payload", toString cap, toString low, toString high, hex bytes]
+    let want ← ask cap
+    answer (ReqResp.decodePayload (UInt64.ofNat cap) (UInt64.ofNat low) (UInt64.ofNat high) bytes)
+      === verdict want
+    classify "a length within its type and above the cap"
+      (want.startsWith "error" && !(← ask maxPayloadSize).startsWith "error")
 
 /-- What EthLib encodes, the reference reads back; the literal form too. -/
 def reqRespEncode (oracle : Oracle) : Property IO := propertyM do
   let data ← forAllWith hex Snappy.genCompressible
   pure do
-    for bytes in [ReqResp.encodePayload data, ReqResp.encodePayloadLiteral data] do
-      (← oracle.ask ["reqresp_payload", "0", "1000000", hex bytes]) === hex data
+    for bytes in [ReqResp.encodePayload data, ReqResp.encodePayloadUncompressed data] do
+      (← oracle.ask ["reqresp_payload", toString maxPayloadSize, "0", "1000000", hex bytes]) ===
+        hex data
 
 /-- A payload of no bytes with no stream after its length: the reference's own encoder writes it. -/
 def reqRespEmpty (oracle : Oracle) : Property IO := propertyM do
   pure do
     let stream ← oracle.ask ["snappy_frame_enc", "-"]
     annotate s!"cramjam frames no data as: {stream}"
-    answer (ReqResp.decodePayload 0 100 ⟨#[0]⟩) === "-"
+    answer (ReqResp.decodePayload (UInt64.ofNat maxPayloadSize) 0 100 ⟨#[0]⟩) === "-"
 
-/-- The data of a gossip message is within its bounds, decompressed, or refused. -/
+/-- The data of a gossip message is within its bounds, decompressed, or refused.
+
+The payload is within the bound of its type and within the payload cap of the network.
+
+The data is within `32 + n + n / 6` bytes, the worst case of a Snappy block, for the cap `n`. -/
 def gossipPayload (oracle : Oracle) : Property IO := propertyM do
   let block ← forAll (Snappy.genBlock.filter (·.preambleWidth ≤ 5))
   let bound ← forAll (Gen.frequency [(3, pure (2 ^ 30)), (2, Gen.nat (.linear 0 200))])
+  let cap ← forAll genCap
   pure do
     let data := block.bytes
     let want ← oracle.ask ["snappy_model_dec", hex data]
-    let wanted := match unhex? want with
-      | some out => if want.startsWith "error" || out.size > bound then "error" else want
+    let long := 32 + cap + cap / 6 < data.size
+    -- The size of the payload, if the block decompresses.
+    let size := if want.startsWith "error" then none else (unhex? want).map (·.size)
+    let wanted := match size with
+      | some n => if long || min bound cap < n then "error" else want
       | none => "error"
-    answer (Gossip.decodePayload (UInt64.ofNat bound) data) === wanted
+    answer (Gossip.decodePayload (UInt64.ofNat cap) (UInt64.ofNat bound) data) === wanted
+    classify "the cap refuses a payload within the bound of its type"
+      (size.any fun n => decide (n ≤ bound) && decide (cap < n))
+    classify "data past the worst case of a block of the cap" (size.isSome && long)
 
 /-! ## Fork identifiers -/
 
@@ -263,7 +319,7 @@ def forkIdValidate (oracle : Oracle) : Property IO := propertyM do
   let (number, time) ← forAll genHead
   let remote ← forAll (genRemote chain)
   pure do
-    let got := match chain.schedule.validate number time remote with
+    let got := match chain.schedule.validatePeerForkId number time remote with
       | .ok () => "ok"
       | .error .remoteStale => "remote stale"
       | .error .localIncompatibleOrStale => "local stale"
@@ -287,6 +343,8 @@ def passing (oracle : Oracle) (cases : Nat) : List (String × Property IO) := [
 def findings (oracle : Oracle) : List (String × Property IO) := [
   ("gossip: the message ID of a block with a padded preamble (OPEN)",
     (messageIdPreamble oracle).withTests 1),
+  ("gossip: the message ID of data past the payload cap (OPEN)",
+    (messageIdPastCap oracle).withTests 100),
   ("reqresp: an empty payload with no stream (OPEN)", (reqRespEmpty oracle).withTests 1)]
 
 end NetworkingProperty.Gossip

@@ -117,9 +117,9 @@ def Break.apply (r : Enr.Enr) (b : Break) : ByteArray :=
   | .signature i =>
     build (r.signature.set! (i % 64) (r.signature[i % 64]! ^^^ 1)) seq (pairItems pairs)
   | .highS =>
-    let s := Base.bytesToNat (r.signature.toList.drop 32)
-    build ⟨(r.signature.toList.take 32 ++ Base.natToBytes 32 (Fn.modulus - s)).toArray⟩ seq
-      (pairItems pairs)
+    let s := Base.ByteOrder.ofBE (r.signature.toList.drop 32)
+    let high := (Base.ByteOrder.toBE 32 (Fn.modulus - s)).toList
+    build ⟨(r.signature.toList.take 32 ++ high).toArray⟩ seq (pairItems pairs)
   | .signatureSize k =>
     build ⟨((r.signature.toList ++ [0]).take k).toArray⟩ seq (pairItems pairs)
   | .seq bytes => build r.signature (.bytes ⟨bytes.toArray⟩) (pairItems pairs)

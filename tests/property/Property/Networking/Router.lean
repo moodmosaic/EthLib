@@ -14,27 +14,38 @@ A scenario draws random sequences of them.
 
 The state holds EthLib's router and a model beside it.
 
-The model is written from gossipsub v1.0 and v1.1:
+The model is written from gossipsub v1.0, v1.1 and v1.2:
 
 - What was seen and when.
 - What the message cache holds and how old it is.
 - Every backoff.
 - The subscriptions of the peers.
 - The fanout.
+- The gossip of each peer that the spam limits of v1.1 count.
+- The messages that each peer said it does not want, by the IDONTWANT of v1.2.
+- The peers on an outbound connection, which a peer leaves when it disconnects.
 
 Each command says what the specification asks of the router's answer.
+
+It also says which events the router names for the score of v1.1.
 
 Then every invariant is checked:
 
 - No explicit peer and no peer within a backoff is in a mesh.
 - The caches answer as the model does.
 - The backoffs are the model's.
+- The counts of the gossip are the model's.
+- The router holds a message back from the peers that the model holds it back from.
 
 The specification lets the router choose which peers to graft, to keep, to gossip to.
 
 There the commands check the bounds on the choice and that it could not have taken more.
 
 The parameters are small, so that a few peers cross every bound: D = 3, D_low = 2, D_high = 4.
+
+So are the spam limits: two IHAVEs and two asked IDs a heartbeat, and two answers of a message.
+
+The router reads two IDONTWANT messages of a peer in a heartbeat.
 -/
 
 open Hedgehog Support EthLib EthLib.Networking EthLib.Networking.Gossip NetworkingProperty
@@ -49,7 +60,8 @@ def params : GossipsubParameters :=
 
 def choices (flood : Bool) : ClientChoices :=
   { dScore := 1, dOut := 1, gossipFactor := (1, 4), gossipRoundUp := true, floodPublish := flood,
-    pruneBackoffS := 2, unsubscribeBackoffS := 1 }
+    pruneBackoffS := 2, unsubscribeBackoffS := 1, maxIHaveMessages := 2, maxIHaveLength := 2,
+    gossipRetransmission := 2, maxIDontWantMessages := 2 }
 
 /-- The extension of a backoff by a GRAFT within it, and the backoff of a bare PRUNE, in ms. -/
 def graftPenaltyMs : Nat := 1500
@@ -110,6 +122,18 @@ structure World where
   backoff : List ((String × Nat) × Nat) := []
   /-- The time of the last publish to each topic of the fanout. -/
   fanout : List (String × Nat) := []
+  /-- The IHAVEs that the router read of each peer since the last heartbeat. -/
+  ihaves : List (Nat × Nat) := []
+  /-- The message IDs that the router asked each peer for since the last heartbeat. -/
+  asked : List (Nat × Nat) := []
+  /-- The times the router sent a cached message to a peer in answer to an IWANT. -/
+  answered : List ((Nat × UInt8) × Nat) := []
+  /-- The IDONTWANT messages that the router read of each peer since the last heartbeat. -/
+  dontWants : List (Nat × Nat) := []
+  /-- The time of each IDONTWANT that the router read, with its peer and its message ID. -/
+  unwanted : List ((Nat × UInt8) × Nat) := []
+  /-- The peers on an outbound connection. -/
+  outbound : List Nat := outboundPeers
   /-- The messages delivered to the application, for the report. -/
   delivered : Nat := 0
 
@@ -126,6 +150,13 @@ def isSeen (w : World) (key : UInt8) : Bool :=
   w.seen.any fun (k, t) => k == key && w.now < t + params.seen_ttl * 1000
 def cached (w : World) (key : UInt8) : Option Message :=
   (w.cache.find? (·.1 == key)).map (·.2.1)
+def ihavesOf (w : World) (i : Nat) : Nat := (w.ihaves.lookup i).getD 0
+def askedOf (w : World) (i : Nat) : Nat := (w.asked.lookup i).getD 0
+def answeredOf (w : World) (i : Nat) (key : UInt8) : Nat := (w.answered.lookup (i, key)).getD 0
+def dontWantsOf (w : World) (i : Nat) : Nat := (w.dontWants.lookup i).getD 0
+/-- Whether a peer said that it does not want a message, within the lifetime of a seen ID. -/
+def unwantedBy (w : World) (i : Nat) (key : UInt8) : Bool :=
+  w.unwanted.any fun (e, t) => e == (i, key) && w.now < t + params.seen_ttl * 1000
 def subscribed (w : World) (t : String) : List Nat :=
   (List.range peerCount).filter fun i => w.subs.contains (i, t)
 def mesh (w : World) (t : String) : List Nat := (peersOf w.router.mesh t).map index
@@ -174,6 +205,17 @@ def invariants (w : World) : TestT IO Unit := do
     let key := UInt8.ofNat k
     r.seen.contains w.now (params.seen_ttl * 1000) (idOf key) === w.isSeen key
     ensure (r.mcache.get (idOf key) == w.cached key) s!"the message cache differs at ID {k}"
+  r.outbound.map index === w.outbound
+  -- v1.1, spam protection: the router counts the gossip of each peer.
+  for i in List.range peerCount do
+    countOf r.counts.ihaves (peer i) === w.ihavesOf i
+    countOf r.counts.requested (peer i) === w.askedOf i
+    countOf r.counts.idontwants (peer i) === w.dontWantsOf i
+    for k in List.range keyCount do
+      let key := UInt8.ofNat k
+      countOf r.counts.answered (peer i, idOf key) === w.answeredOf i key
+      -- v1.2: a message is held back from a peer that said IDONTWANT for its ID.
+      relaysTo params w.now r (idOf key) (peer i) === !w.unwantedBy i key
 
 /-- The control messages as text: the peer, the kind, the topic and the backoff or the IDs. -/
 def showControl (cs : List (PeerId × Control)) : List String :=
@@ -183,17 +225,31 @@ def showControl (cs : List (PeerId × Control)) : List String :=
     c.ihave.map (fun h => s!"{index p} IHAVE {h.topicId} {h.messageIds.map (·.data.getD 0 0)}") ++
     c.iwant.map (fun x => s!"{index p} IWANT {x.messageIds.map (·.data.getD 0 0)}")
 
-/-- An RPC from a peer, and what it gave. -/
-def rpc (w : World) (i : Nat) (r : Rpc) : RouterState × Out :=
-  receiveRpc params graftPenaltyMs bareBackoffMs standing msgId validate w.now (peer i) r w.router
+/-- The events of the score as text: the peer, the kind, the topic and the message ID if any. -/
+def showEvents (es : List (PeerId × ScoreEvent)) : List String :=
+  es.map fun (p, e) =>
+    match e with
+    | .graft t => s!"{index p} graft {t}"
+    | .prune t => s!"{index p} prune {t}"
+    | .first t id .accept => s!"{index p} first {t} {id[0]} accept"
+    | .first t id (.ignore _) => s!"{index p} first {t} {id[0]} ignore"
+    | .first t id (.reject _) => s!"{index p} first {t} {id[0]} reject"
+    | .duplicate t id => s!"{index p} duplicate {t} {id[0]}"
+    | .graftInBackoff t => s!"{index p} graft in backoff {t}"
 
-/-- Nothing was sent or delivered. -/
-def silent (out : Out) : TestT IO Unit := do
+/-- An RPC from a peer, and what it gave. -/
+def rpc (w : World) (i : Nat) (r : Rpc) : RouterState × RouterOutput :=
+  receiveRpc params (choices w.flood) graftPenaltyMs bareBackoffMs standing msgId validate w.now
+    (peer i) r w.router
+
+/-- Nothing was sent or delivered, and the score reads no event. -/
+def silent (out : RouterOutput) : TestT IO Unit := do
   ensure (out.forward.isEmpty && out.answers.isEmpty && out.delivered.isEmpty) "a message goes out"
   showControl out.control === []
+  showEvents out.events === []
 
 /-- A graylisted peer is ignored: nothing changes and nothing is sent. -/
-def ignored (w : World) (s : RouterState) (out : Out) : TestT IO World := do
+def ignored (w : World) (s : RouterState) (out : RouterOutput) : TestT IO World := do
   ensure (s == w.router) "the RPC of a graylisted peer changes the router"
   silent out
   pure w
@@ -201,6 +257,11 @@ def ignored (w : World) (s : RouterState) (out : Out) : TestT IO World := do
 def genPeer : Gen Nat := Gen.nat (.constant 0 (peerCount - 1))
 def genTopic : Gen String := Gen.frequency [(5, Gen.element topicNames), (1, pure "unknown")]
 def genKey : Gen UInt8 := UInt8.ofNat <$> Gen.nat (.constant 0 (keyCount - 1))
+
+/-- The peer of an IHAVE or an IWANT: often peer 0 or the explicit peer 6.
+
+So one peer sends enough gossip between two heartbeats to reach the spam limits. -/
+def genGossiper : Gen Nat := Gen.frequency [(3, Gen.element [0, 6]), (2, genPeer)]
 
 /-! ## The commands -/
 
@@ -255,8 +316,21 @@ instance : Command Receive World Unit IO where
     ensure (out.delivered == if accepted then [m] else [])
       s!"delivered {out.delivered.length} messages, the model {if accepted then 1 else 0}"
     -- An accepted message goes to the mesh of its topic and to the explicit peers.
-    let targets := if accepted then w.mesh c.topic ++ explicitPeers else []
+    --
+    -- v1.0: it is never forwarded back to the peer that sent it.
+    --
+    -- v1.2: nor to a peer that said IDONTWANT for its ID.
+    let peers := (w.mesh c.topic ++ explicitPeers).filter (· != c.peer)
+    let targets := if accepted then peers.filter (!w.unwantedBy · c.key) else []
     out.forward.map (fun (p, x) => (index p, keyOf x)) === targets.map (·, c.key)
+    classify "a message is held back from a peer that said IDONTWANT"
+      (accepted && targets.length < peers.length)
+    -- v1.1, the score: it reads the first delivery of an ID with its validation, and each repeat.
+    let verdict :=
+      if c.verdict == 1 then "reject" else if c.verdict == 2 then "ignore" else "accept"
+    showEvents out.events === (if !w.joined.contains c.topic then []
+      else if fresh then [s!"{c.peer} first {c.topic} {c.key} {verdict}"]
+      else [s!"{c.peer} duplicate {c.topic} {c.key}"])
     let w := { w with
       router := s
       seen := if fresh then (c.key, w.now) :: w.seen else w.seen
@@ -285,6 +359,7 @@ instance : Command Graft World Unit IO where
     if c.peer ∈ explicitPeers then
       -- v1.1, explicit peering: such an attempt is rejected with a PRUNE.
       showControl out.control === [s!"{c.peer} PRUNE {c.topic} 0"]
+      showEvents out.events === []
       after === mesh
       let w := { w with router := s }
       invariants w
@@ -292,6 +367,7 @@ instance : Command Graft World Unit IO where
     else if !w.joined.contains c.topic then
       -- v1.1, spam protection: a GRAFT for an unknown topic is ignored.
       showControl out.control === []
+      showEvents out.events === []
       ensure (s == w.router) "a GRAFT for an unknown topic changes the router"
       pure w
     else if w.now < ends then
@@ -300,14 +376,18 @@ instance : Command Graft World Unit IO where
       showControl out.control ===
         [s!"{c.peer} PRUNE {c.topic} {(extended - w.now + 999) / 1000}"]
       after === mesh.filter (· != c.peer)
+      -- v1.1, the score: it reads the GRAFT within the backoff, and the mesh that the peer left.
+      showEvents out.events === s!"{c.peer} graft in backoff {c.topic}" ::
+        if c.peer ∈ mesh then [s!"{c.peer} prune {c.topic}"] else []
       let w := { w with router := s }.setBackoff c.topic c.peer extended
       invariants w
       pure w
     else
       showControl out.control === []
       -- v1.1, outbound quotas: at D_high or above, only an outbound peer is accepted.
-      let accepted := c.peer ∉ mesh && (mesh.length < params.D_high || c.peer ∈ outboundPeers)
+      let accepted := c.peer ∉ mesh && (mesh.length < params.D_high || c.peer ∈ w.outbound)
       after === (if accepted then mesh ++ [c.peer] else mesh)
+      showEvents out.events === (if accepted then [s!"{c.peer} graft {c.topic}"] else [])
       let w := { w with router := s }
       invariants w
       pure w
@@ -325,12 +405,16 @@ instance : Command Prune World Unit IO where
     let (s, out) := rpc w c.peer
       { control := { prune := [{ topicId := c.topic, backoff := c.backoff }] } }
     if c.peer = 11 then ignored w s out else
-    silent out
+    silent { out with events := [] }
     if !w.joined.contains c.topic then
+      showEvents out.events === []
       ensure (s == w.router) "a PRUNE for a topic that is not joined changes the router"
       pure w
     else
       (peersOf s.mesh c.topic).map index === (w.mesh c.topic).filter (· != c.peer)
+      -- v1.1, the score: it reads the mesh that the peer left.
+      showEvents out.events ===
+        (if c.peer ∈ w.mesh c.topic then [s!"{c.peer} prune {c.topic}"] else [])
       let duration := if c.backoff = 0 then bareBackoffMs else c.backoff.toNat * 1000
       let w := { w with router := s }.raiseBackoff c.topic c.peer (w.now + duration)
       invariants w
@@ -351,18 +435,33 @@ instance : Command IHave World Unit IO where
     let (s, out) := rpc w c.peer
       { control := { ihave := [{ topicId := c.topic, messageIds := ids }] } }
     if c.peer = 11 then ignored w s out else
-    ensure (s == w.router) "an IHAVE changes the router"
+    ensure ({ s with counts := w.router.counts } == w.router)
+      "an IHAVE changes more of the router than its counts"
     ensure (out.forward.isEmpty && out.answers.isEmpty && out.delivered.isEmpty)
       "a message goes out"
+    let cs := choices w.flood
     -- v1.1: gossip from a peer below the gossip threshold is ignored.
-    let heard := (c.peer < 9 || c.peer ∈ explicitPeers) && w.joined.contains c.topic
-    let wanted := if heard then c.keys.filter (!w.isSeen ·) else []
+    --
+    -- v1.1, spam protection: so is an IHAVE past the count that the router reads in a heartbeat.
+    let read := (c.peer < 9 || c.peer ∈ explicitPeers) && w.ihavesOf c.peer < cs.maxIHaveMessages
+    -- An IHAVE asks for the IDs not seen, each once, up to the IDs left to ask this peer for.
+    let wanted := if read && w.joined.contains c.topic then
+        ((c.keys.filter (!w.isSeen ·)).eraseDups).take (cs.maxIHaveLength - w.askedOf c.peer)
+      else []
     showControl out.control === (if wanted.isEmpty then [] else [s!"{c.peer} IWANT {wanted}"])
+    showEvents out.events === []
+    let w := { w with
+      router := s
+      ihaves := if read then (c.peer, w.ihavesOf c.peer + 1) :: w.ihaves.filter (·.1 != c.peer)
+        else w.ihaves
+      asked := if wanted.isEmpty then w.asked
+        else (c.peer, w.askedOf c.peer + wanted.length) :: w.asked.filter (·.1 != c.peer) }
+    invariants w
     pure w
   label c :=
     s!"IHAVE(peer {c.peer}, {c.topic}, ids {c.keys}{if c.short then " and a short one" else ""})"
   build _ := do
-    pure ⟨← genPeer, ← genTopic, ← Gen.list (.linear 0 4) genKey,
+    pure ⟨← genGossiper, ← genTopic, ← Gen.list (.linear 0 4) genKey,
       ← Gen.frequency [(4, pure false), (1, pure true)]⟩
 
 /-- A peer asks for messages. -/
@@ -375,16 +474,94 @@ instance : Command IWant World Unit IO where
     let ids := c.keys.map fun k => (idOf k).toBytes
     let (s, out) := rpc w c.peer { control := { iwant := [{ messageIds := ids ++ [⟨#[9]⟩] }] } }
     if c.peer = 11 then ignored w s out else
-    ensure (s == w.router) "an IWANT changes the router"
+    ensure ({ s with counts := w.router.counts } == w.router)
+      "an IWANT changes more of the router than its counts"
     ensure (out.forward.isEmpty && out.delivered.isEmpty) "a message is forwarded or delivered"
     showControl out.control === []
+    showEvents out.events === []
     let heard := c.peer < 9 || c.peer ∈ explicitPeers
-    let want := if heard then c.keys.filterMap w.cached else []
-    ensure (out.answers == want.map (peer c.peer, ·))
-      s!"{out.answers.length} answers, the model {want.length}"
+    -- Each ID is answered once, if the cache holds its message.
+    --
+    -- v1.1, spam protection: a message goes to one peer a limited number of times.
+    let sent := if heard then c.keys.eraseDups.filter fun key => (w.cached key).isSome &&
+        w.answeredOf c.peer key < (choices w.flood).gossipRetransmission
+      else []
+    ensure (out.answers == (sent.filterMap w.cached).map (peer c.peer, ·))
+      s!"{out.answers.length} answers, the model {sent.length}"
+    let w := sent.foldl (fun w key => { w with answered := ((c.peer, key),
+      w.answeredOf c.peer key + 1) :: w.answered.filter (·.1 != (c.peer, key)) })
+      { w with router := s }
+    invariants w
     pure w
   label c := s!"IWANT(peer {c.peer}, ids {c.keys})"
-  build _ := do pure ⟨← genPeer, ← Gen.list (.linear 1 4) genKey⟩
+  build _ := do pure ⟨← genGossiper, ← Gen.list (.linear 1 4) genKey⟩
+
+/-- A peer names messages that it does not want, in IDONTWANT messages of v1.2. -/
+structure IDontWant where
+  peer : Nat
+  messages : List (List UInt8)
+  short : Bool
+
+instance : Command IDontWant World Unit IO where
+  apply _ c w := do
+    let ids (keys : List UInt8) : List ByteArray :=
+      keys.map (fun k => (idOf k).toBytes) ++ if c.short then [⟨#[1, 2, 3]⟩] else []
+    let (s, out) := rpc w c.peer
+      { control := { idontwant := c.messages.map fun keys => { messageIds := ids keys } } }
+    if c.peer = 11 then ignored w s out else
+    silent out
+    ensure ({ s with counts := w.router.counts, dontSend := w.router.dontSend } == w.router)
+      "an IDONTWANT changes more of the router than its counts and what it holds back"
+    -- v1.2: the router reads the IDONTWANT messages of a peer up to a count in a heartbeat.
+    --
+    -- It reads them whatever the score of the peer, as long as the peer is not graylisted.
+    let read := c.messages.take ((choices w.flood).maxIDontWantMessages - w.dontWantsOf c.peer)
+    classify "an IDONTWANT past the count of a heartbeat is not read"
+      (read.length < c.messages.length)
+    let w := { w with
+      router := s
+      dontWants := if read.isEmpty then w.dontWants
+        else (c.peer, w.dontWantsOf c.peer + read.length) :: w.dontWants.filter (·.1 != c.peer)
+      unwanted := read.flatten.map (fun key => ((c.peer, key), w.now)) ++ w.unwanted }
+    invariants w
+    pure w
+  label c :=
+    s!"IDONTWANT(peer {c.peer}, ids {c.messages}{if c.short then " and short ones" else ""})"
+  build _ := do
+    pure ⟨← genGossiper, ← Gen.list (.linear 1 3) (Gen.list (.linear 0 3) genKey),
+      ← Gen.frequency [(4, pure false), (1, pure true)]⟩
+
+/-- A peer disconnects. -/
+structure Disconnect where
+  peer : Nat
+
+instance : Command Disconnect World Unit IO where
+  apply _ c w := do
+    let (s, out) := disconnect (peer c.peer) w.router
+    silent { out with events := [] }
+    -- The peer leaves every mesh and every fanout, and the score reads each mesh it left.
+    let left := topicNames.filter fun t => c.peer ∈ w.mesh t
+    ensure (sameSet (showEvents out.events) (left.map fun t => s!"{c.peer} prune {t}") &&
+        out.events.length == left.length)
+      s!"the events are {showEvents out.events}, and the peer leaves the meshes of {left}"
+    for t in topicNames do
+      (peersOf s.mesh t).map index === (w.mesh t).filter (· != c.peer)
+      (peersOf s.fanout t).map index === (w.fanoutPeers t).filter (· != c.peer)
+    -- The router keeps the backoffs of the peer, the counts of its gossip and what it has seen.
+    ensure ({ s with mesh := w.router.mesh, fanout := w.router.fanout,
+                     peerTopics := w.router.peerTopics, outbound := w.router.outbound,
+                     dontSend := w.router.dontSend } == w.router)
+      "a peer that disconnects changes more of the router than what the router holds of it"
+    -- It forgets the subscriptions of the peer, its outbound connection and its IDONTWANTs.
+    let w := { w with
+      router := s
+      subs := w.subs.filter (·.1 != c.peer)
+      outbound := w.outbound.filter (· != c.peer)
+      unwanted := w.unwanted.filter (·.1.1 != c.peer) }
+    invariants w
+    pure w
+  label c := s!"DISCONNECT(peer {c.peer})"
+  build _ := Disconnect.mk <$> genPeer
 
 /-- This node joins a topic. -/
 structure Join where
@@ -407,7 +584,9 @@ instance : Command Join World Unit IO where
       ensure ((fanout.filter (w.graftable c.topic)).take params.D |>.all mesh.contains)
         s!"the mesh {mesh} leaves out a peer of the fanout {fanout}"
       showControl out.control === mesh.map fun i => s!"{i} GRAFT {c.topic}"
-      silent { out with control := [] }
+      -- v1.1, the score: it reads each peer that joins the mesh.
+      showEvents out.events === mesh.map fun i => s!"{i} graft {c.topic}"
+      silent { out with control := [], events := [] }
       let w := { w with router := s, joined := c.topic :: w.joined,
                         fanout := w.fanout.filter (·.1 != c.topic) }
       invariants w
@@ -430,7 +609,9 @@ instance : Command Leave World Unit IO where
       let mesh := w.mesh c.topic
       -- v1.0: each mesh peer gets a PRUNE; v1.1: with the backoff, which this node keeps too.
       showControl out.control === mesh.map fun i => s!"{i} PRUNE {c.topic} 1"
-      silent { out with control := [] }
+      -- v1.1, the score: it reads each peer that leaves the mesh.
+      showEvents out.events === mesh.map fun i => s!"{i} prune {c.topic}"
+      silent { out with control := [], events := [] }
       let w := mesh.foldl (fun w i => w.raiseBackoff c.topic i (w.now + 1000))
         { w with router := s, joined := w.joined.filter (· != c.topic) }
       invariants w
@@ -453,6 +634,7 @@ instance : Command Publish World Unit IO where
       pure w
     else
       showControl out.control === []
+      showEvents out.events === []
       ensure (out.answers.isEmpty && out.delivered.isEmpty) "an answer or a delivery"
       let ok (i : Nat) : Bool := i ∉ explicitPeers && i < 10
       let subscribed := (w.subscribed c.topic).filter ok
@@ -518,10 +700,10 @@ instance : Command Heartbeat World Unit IO where
         ensure (new.contains (kept.foldl min 99)) s!"the best peer of {kept} is pruned: {new}"
       else ensure (kept.all new.contains) s!"the mesh of {t} loses peers within its bounds: {new}"
       -- v1.1, outbound quota: with D_low peers or more, D_out of them are outbound if any can be.
-      let outbound := new.filter outboundPeers.contains
+      let outbound := new.filter w.outbound.contains
       if params.D_low ≤ new.length && outbound.length < cs.dOut then
-        ensure ((outside new).all (· ∉ outboundPeers) &&
-            kept.all fun i => i ∉ outboundPeers || new.contains i)
+        ensure ((outside new).all (· ∉ w.outbound) &&
+            kept.all fun i => i ∉ w.outbound || new.contains i)
           s!"the mesh of {t} is {new}, with an outbound peer left out"
       let removed := old.filter (!new.contains ·)
       control := control ++ (new.filter (!old.contains ·)).map fun i => s!"{i} GRAFT {t}"
@@ -562,10 +744,22 @@ instance : Command Heartbeat World Unit IO where
       expected := expected + told.length
     gossip.length === expected
     (showControl out.control).filter (fun line => (line.splitOn " IHAVE ").length != 2) === control
+    -- v1.1, the score: it reads each peer that joins a mesh, then each peer that leaves one.
+    let moved (name : String) (from_ to : String → List Nat) : List String :=
+      w.joined.reverse.flatMap fun t =>
+        ((to t).filter (!(from_ t).contains ·)).map fun i => s!"{i} {name} {t}"
+    let after (t : String) : List Nat := (peersOf s.mesh t).map index
+    showEvents out.events === moved "graft" w.mesh after ++ moved "prune" after w.mesh
     -- The message cache shifts by one window.
     let aged := (w'.cache.map fun (k, m, age) => (k, m, age + 1)).filter
       fun e => e.2.2 < params.mcache_len
-    w' := { w' with cache := aged }
+    -- v1.1, spam protection: the counts of IHAVEs and of asked IDs start again.
+    --
+    -- So does the count of IDONTWANT messages, of v1.2.
+    --
+    -- The count of the answers of a message lasts while the message cache holds it.
+    w' := { w' with cache := aged, ihaves := [], asked := [], dontWants := [],
+                    answered := w'.answered.filter fun e => aged.any (·.1 == e.1.2) }
     invariants w'
     pure w'
   label _ := "HEARTBEAT"
@@ -575,7 +769,8 @@ instance : Command Heartbeat World Unit IO where
 def commands : List (Unit → World → Gen (CommandWrapper World IO)) := [
   Command.gen Subscribe, Command.gen Subscribe, Command.gen Subscribe, Command.gen Join,
   Command.gen Graft, Command.gen Graft, Command.gen Prune, Command.gen Receive, Command.gen Receive,
-  Command.gen Publish, Command.gen IHave, Command.gen IWant, Command.gen Heartbeat,
+  Command.gen Publish, Command.gen IHave, Command.gen IHave, Command.gen IWant, Command.gen IWant,
+  Command.gen IDontWant, Command.gen IDontWant, Command.gen Disconnect, Command.gen Heartbeat,
   Command.gen Heartbeat, Command.gen Leave, Command.gen Tick, Command.gen Tick]
 
 /-- A scripted start that fills meshes and caches, so that random commands meet a busy router. -/
@@ -584,7 +779,9 @@ def warmUp : List (Unit → World → Gen (CommandWrapper World IO)) :=
     [Command.fixed (Subscribe.mk i "a" true), Command.fixed (Subscribe.mk i "b" true)]) ++
   [Command.fixed (Join.mk "a"), Command.fixed (Publish.mk "b" 0)] ++
   ((List.range 6).map fun i => Command.fixed (Graft.mk i "a")) ++
-  [Command.fixed (Receive.mk 0 "a" 1 0), Command.fixed Heartbeat.mk]
+  [Command.fixed (Receive.mk 0 "a" 1 0), Command.fixed (IDontWant.mk 6 [[2]] false),
+    Command.fixed (IDontWant.mk 1 [[2], [3]] false), Command.fixed (Receive.mk 0 "a" 2 0),
+    Command.fixed Heartbeat.mk]
 
 /-- Long random sequences after the scripted start.
 
