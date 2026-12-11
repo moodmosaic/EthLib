@@ -56,15 +56,15 @@ def verify (oracle : Oracle) : Property IO := propertyM do
     let sig : ByteArray := match change with
       | .none => sig
       | .flip i => sig.set! (i % sig.size) (sig[i % sig.size]! ^^^ 0x01)
-      | .highS => Libp2p.encodeSignature r (Fn.modulus - s)
+      | .highS => Serialization.Der.encodeEcdsaSignature r (Fn.modulus - s)
       | .padR =>
-        let body := [0x02, UInt8.ofNat ((Libp2p.derInteger r).length - 1)] ++ [0] ++
-          (Libp2p.derInteger r).drop 2 ++ Libp2p.derInteger s
+        let body := [0x02, UInt8.ofNat ((Serialization.Der.ecdsaInteger r).length - 1)] ++ [0] ++
+          (Serialization.Der.ecdsaInteger r).drop 2 ++ Serialization.Der.ecdsaInteger s
         ⟨([0x30, UInt8.ofNat body.length] ++ body).toArray⟩
       | .append => sig.push 0
       | .cut => sig.extract 0 (sig.size - 1)
       | .length => sig.set! 1 (sig[1]! + 1)
-      | .zeroS => Libp2p.encodeSignature r 0
+      | .zeroS => Serialization.Der.encodeEcdsaSignature r 0
     let .ok key := Libp2p.publicKey (Fin.ofNat _ sk) | failWith "publicKey"
     let key := match badKey with
       | some i => key.set! i (key[i]! ^^^ 0x04)

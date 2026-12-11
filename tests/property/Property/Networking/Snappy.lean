@@ -305,7 +305,7 @@ def framesLimit (oracle : Oracle) : Property IO := propertyM do
 def framesEncode (oracle : Oracle) : Property IO := propertyM do
   let data ← forAllWith hex genCompressible
   pure do
-    for stream in [Snappy.encodeFrames data, Snappy.encodeFramesLiteral data] do
+    for stream in [Snappy.encodeFrames data, Snappy.encodeFramesUncompressed data] do
       (← oracle.ask ["snappy_frame_dec", hex stream]) === hex data
       answer (Snappy.decodeFrames stream) === hex data
 

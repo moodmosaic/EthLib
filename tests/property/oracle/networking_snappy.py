@@ -6,7 +6,7 @@
 # snappy_frame_dec <hex>   cramjam on a framed stream.
 # snappy_frame_model <hex> A decoder written from framing_format.txt.
 # snappy_frame_enc <hex>   cramjam's framed stream.
-# reqresp_payload <min> <max> <hex>   The payload of a request or a response chunk.
+# reqresp_payload <cap> <min> <max> <hex>   The payload of a request or a response chunk.
 # masked_crc <hex>         The masked CRC-32C of framing_format.txt, section 3.
 
 import cramjam
@@ -133,7 +133,7 @@ def model_frames(data):
     return bytes(out)
 
 
-def reqresp_payload(low, high, word):
+def reqresp_payload(cap, low, high, word):
     """An ssz_snappy payload of the consensus layer: a length, then a framed stream.
 
     The reader stops at the chunk that completes the length, and nothing may follow it.
@@ -145,7 +145,7 @@ def reqresp_payload(low, high, word):
     if not minimal or n >= 2**64:
         raise MalformedError("length prefix")
     rest = data[size:]
-    if n > min(int(high), 10 * 2**20) or n < int(low):
+    if n > min(int(high), int(cap)) or n < int(low):
         raise MalformedError("length out of bounds")
     if len(rest) > 32 + n + n // 6:
         raise MalformedError("too many compressed bytes")
