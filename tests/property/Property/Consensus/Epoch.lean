@@ -47,12 +47,12 @@ def steps : List Step := [
     .ofState (processEffectiveBalanceUpdates s)⟩,
   ⟨"process_slashings_reset", allForks, fun _ s => .ofState (processSlashingsReset s)⟩,
   ⟨"process_randao_mixes_reset", allForks, fun _ s => .ofState (processRandaoMixesReset s)⟩,
-  ⟨"process_historical_roots_update", forksBefore .shapella, fun _ s =>
-    .ofState (processHistoricalRootsUpdate s)⟩,
+  ⟨"process_historical_roots_update", forksBefore .shapella, fun fork s =>
+    if h : fork < .shapella then .ofState (processHistoricalRootsUpdate s h) else .absent⟩,
   ⟨"process_historical_summaries_update", forksFrom .shapella, fun fork s =>
     if h : .shapella ≤ fork then .ofState (processHistoricalSummariesUpdate s h) else .absent⟩,
-  ⟨"process_participation_record_updates", forksBefore .altair, fun _ s =>
-    .ofState (processParticipationRecordUpdates s)⟩,
+  ⟨"process_participation_record_updates", forksBefore .altair, fun fork s =>
+    if h : fork < .altair then .ofState (processParticipationRecordUpdates s h) else .absent⟩,
   ⟨"process_participation_flag_updates", forksFrom .altair, fun fork s =>
     if h : .altair ≤ fork then .state (processParticipationFlagUpdates s h) else .absent⟩,
   ⟨"process_sync_committee_updates", forksFrom .altair, fun fork s =>
