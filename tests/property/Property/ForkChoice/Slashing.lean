@@ -131,7 +131,8 @@ def Book.importFile (book : Book) (blocks : List BlockRec) (votes : List VoteRec
 /-! ## The translation to EthLib -/
 
 /-- The public key of a signer of the model. -/
-def pubkey (key : Nat) : Cryptography.Bls.BLSPubkey := Vector.replicate 48 (UInt8.ofNat (key + 1))
+def pubkey (key : Nat) : Cryptography.Bls.BLSPubkey :=
+  ⟨Vector.replicate 48 (UInt8.ofNat (key + 1))⟩
 
 /-- A signing root: it commits to the fields of the message, so other fields give another root. -/
 def rootOf (kind first second variant : Nat) : Root :=
