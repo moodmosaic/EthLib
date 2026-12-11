@@ -10,7 +10,7 @@
 #     reads <name> <hex of JSON text>     Whether a value is a structure of a response.
 #     newpayload <hex of a case>          The answers allowed for a call, and its parameters.
 #
-# The rules are written from execution-apis at commit 3284ee8.
+# The rules are written from execution-apis at commit ea956d3.
 # The files are src/engine/*.md and src/schemas/base-types.yaml.
 
 import base64
@@ -44,7 +44,7 @@ def tohex(data):
 # base-types.yaml: the pattern of each type, copied from the file.
 YAML = {
     "address": r"^0x[0-9a-fA-F]{40}$",
-    "bytes": r"^0x[0-9a-f]*$",
+    "bytes": r"^0x([0-9a-f]{2})*$",
     "bytesMax32": r"^0x[0-9a-f]{0,64}$",
     "bytes4": r"^0x[0-9a-f]{8}$",
     "bytes8": r"^0x[0-9a-f]{16}$",
@@ -91,7 +91,7 @@ def wire(kind, text):
         return "error error -"
     by_yaml = fullmatch(YAML[kind], value)
     if kind in DATA_SIZE:
-        # The pattern of `bytes` also matches half a byte, which names no byte string.
+        # The pattern of `bytesMax32` also matches half a byte, which names no byte string.
         by_yaml = by_yaml and len(value) % 2 == 0
         low, high = DATA_SIZE[kind]
         by_common = fullmatch(COMMON_DATA, value)
@@ -234,6 +234,7 @@ engine_newPayloadV4 engine_getPayloadV4
 engine_getPayloadV5 engine_getBlobsV2 engine_getBlobsV3
 engine_newPayloadV5 engine_getPayloadV6 engine_getPayloadBodiesByHashV2
 engine_getPayloadBodiesByRangeV2 engine_forkchoiceUpdatedV4 engine_getBlobsV4
+engine_newPayloadV6 engine_getInclusionListV1 engine_forkchoiceUpdatedV5
 engine_getClientVersionV1
 """.split()
 

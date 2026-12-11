@@ -212,7 +212,7 @@ def forkchoiceModel : Model ForkchoiceModel ForkchoiceStep where
 
 /-- The node as EthLib sees it: the tree, the head and the known finalized block. -/
 structure ForkchoiceSut where
-  tree : PayloadTree := []
+  tree : PayloadTree := {}
   head : Option Hash32 := none
   finalized : Option Hash32 := none
   /-- How many blocks the tree holds, which names the next one. -/
@@ -235,9 +235,10 @@ def forkchoiceMachine : StateMachine ForkchoiceModel ForkchoiceStep ForkchoiceSu
       let known : KnownPayload := {
         parentHash := (block.parent.map hashOfIndex).getD unknownHash
         valid := m.isValid sut.count
-        number := UInt64.ofNat block.number, timestamp := UInt64.ofNat block.timestamp
+        number := block.number, timestamp := block.timestamp
         powTotalDifficulty := block.pow }
-      pure { sut with tree := sut.tree ++ [(hashOfIndex sut.count, known)], count := sut.count + 1 }
+      pure { sut with
+        tree := sut.tree.insert (hashOfIndex sut.count) known, count := sut.count + 1 }
     | .update head safe finalized => do
       let state : ForkchoiceState := ⟨head.hash, safe.hash, finalized.hash⟩
       let got := forkchoiceUpdated testTransition sut.tree sut.finalized state
@@ -277,11 +278,9 @@ open Lean (Json)
 
 Version 1 is of Paris and version 2 of Paris and Shanghai, before Cancun by `cancun.md`.
 
-Version 3 takes Cancun and Prague by `prague.md`.
+Version 3 takes Cancun and Prague by `prague.md`, and Osaka with its blob forks by `osaka.md`.
 
-It also takes Osaka with its blob forks, which no later version takes.
-
-`amsterdam.md` ends version 3 at Amsterdam, which version 4 takes. -/
+`amsterdam.md` ends version 3 at Amsterdam, which version 4 takes, and `bogota.md` ends that one. -/
 def attributesTaken (version : Nat) (time : Nat) : Bool :=
   match version with
   | 1 => time < 1000
@@ -321,7 +320,7 @@ structure AttributesCase where
   headKnown : Bool
   /-- The parameters. -/
   params : Json
-  /-- The attributes, as the second parameter holds them. -/
+  /-- The attributes, as the second parameter holds them, or `null` when there is none. -/
   attributes : Json
   /-- The forkchoice state, as the first parameter holds it. -/
   state : Json
@@ -386,15 +385,19 @@ def genAttributesCase : Gen AttributesCase := do
       [.str ("0x" ++ String.ofList (List.replicate 34 '0'))], [.num 1], [.null, .null]])]
   let custody ← if version == 4 then pure custody else
     Gen.frequency [(15, pure []), (1, pure custody)]
-  let shapeOk ← Gen.frequency [(25, pure true), (1, pure false)]
-  let params := if shapeOk then Json.arr (#[state, attributes] ++ custody.toArray)
-    else Json.arr #[state]
+  -- The OpenRPC description makes the attributes optional, so a state alone is a request.
+  let count ← Gen.frequency [(24, pure 2), (2, pure 1), (1, pure 0)]
+  let params := match count with
+    | 2 => Json.arr (#[state, attributes] ++ custody.toArray)
+    | 1 => Json.arr #[state]
+    | _ => Json.arr #[]
+  let attributes := if count == 2 then attributes else Json.null
   pure { version, headTime, headKnown, params, attributes, state, time }
 
 /-- The answer of EthLib to an update, as a word: an error code, or a status and whether an ID. -/
 def attributesOutcome (c : AttributesCase) : String :=
-  let known : KnownPayload := ⟨unknownHash, true, 20, UInt64.ofNat c.headTime, none⟩
-  match forkchoiceUpdatedCall testConfig testTransition c.version [(headHash, known)] none
+  let known : KnownPayload := ⟨unknownHash, true, 20, c.headTime, none⟩
+  match forkchoiceUpdatedCall testConfig testTransition c.version {(headHash, known)} none
       c.params with
   | .error e => s!"E{e.code}"
   | .ok result =>
@@ -419,7 +422,7 @@ def attributesAllowed (c : AttributesCase) (stateShape attributesShape : Nat) : 
   let attributesForm := match c.attributes with
     | .null | .obj _ => true
     | _ => false
-  if items.length < 2 || !custodyOk || stateShape == 0 || !attributesForm then ["E32602"]
+  if items.isEmpty || !custodyOk || stateShape == 0 || !attributesForm then ["E32602"]
   else if !c.headKnown then ["SYNCING"]
   else if c.attributes.isNull then ["VALID"]
   else
@@ -439,6 +442,10 @@ def attributesAllowed (c : AttributesCase) (stateShape attributesShape : Nat) : 
 /-- `engine_forkchoiceUpdated` answers payload attributes as its specification says.
 
 Parameters that are not of the method are `-32602`.
+
+A request without the attributes reads as one with `null`.
+
+`forkchoice.yaml` of the OpenRPC description marks them as not required, in every version.
 
 Attributes count only for a valid head that is applied:
 
