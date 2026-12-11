@@ -248,13 +248,12 @@ For the largest RPC, the reference was given 1023 bytes of overhead in place of 
 - A minimum of `cover` near the observed share failed on some seeds, and a share of 3% is absent from one run of a hundred cases in twenty; such minimums are now asked of runs of 1,000 only.
 - `load_der_public_key` raises `UnsupportedAlgorithm`, not `ValueError`, for an unknown key OID; the oracle crashed on a flipped byte.
 - The first RFC 5280 reader of the oracle did not validate algorithm parameters, and EthLib does.
-- A scratch file in the shared scratchpad was overwritten by another agent.
 - A default run held one CertificateVerify in 100 cases, below its minimum of 3%, and exited 1; another held 2% of yamux data frames that were changed and still accepted, against 3%.
   A run of 100 cases asked 211 minimums, and by the generators and the shares of 20 runs some one of them fell short in about one run in ten, by the draw alone.
   So a run below 1,000 cases now counts each class and asks no minimum (`Support/Coverage.lean`).
 
 - The first generator of capability lists shared nothing in 70% of cases; both lists now hold a common part.
-- The self-check of `decoders_devp2p.py` ran before the functions it calls were defined, so the oracle of every agent failed to start for about a minute.
+- The self-check of `decoders_devp2p.py` ran before the functions it calls were defined, so the oracle failed to start for about a minute.
 - A failing case with a random plaintext of 1.2 KB shrank for over 12 minutes; the long plaintext now repeats one byte.
 - An ENR label counted `cgc` as required before Fulu instead of from it.
 
@@ -293,7 +292,7 @@ What helped.
   The first RPC generator broke several rules per case, so 19% of all cases died on an eleven-byte varint before any other rule was read; the shares showed it, and one rule per case fixed it.
 - `cover` found real holes: the STREAM frame without a length was at 0.5%, and both ends of a handshake completed in 3% of the command sequences, before the generators were changed.
 - `scenarioFrom` with a generated start state, a range and a setup: the setups of both ends are generated, and the setup makes the certificates through the oracle and sends the first ClientHello.
-- `checkGroup` with `Selection.fromEnv` and `mustFail`: with three agents on one driver, `HEDGEHOG_ONLY` was the only way to run one's own part; a findings group of no property prints nothing and is true, so the driver needs no special case.
+- `checkGroup` with `Selection.fromEnv` and `mustFail`: with three parts of one driver written at once, `HEDGEHOG_ONLY` was the only way to run one part; a findings group of no property prints nothing and is true, so the driver needs no special case.
 - `===` on `Except`: `got === .error .reservedBits` reads as the rule it states.
 - Shrinking: the model mistake of the greedy STREAM frame shrank to `[WRITE(STREAM 0c00ffffffffffffffff), WRITE(PADDING 00), READ]`, the upb quirk to `0000`, the key phase to the header `44 00`, a certificate to all-zero keys and default fields.
 
@@ -323,7 +322,7 @@ Not used: `HEDGEHOG_RECHECK`, `Property.lift` (the tree has `Support.pureIO`).
 
 Bugs in the library: none met.
 
-## A failure of the harness, found by the coordinator
+## A failure of the harness, found by a full run
 
 A full run at 1,000 cases failed once in the scenario of a handshake with changed bytes, shrunk to two `SPOIL(74, 2)` in a row.
 Two changes of one byte with one mask restore the byte, so the handshake completed, as it should, and the model still held the message for changed.

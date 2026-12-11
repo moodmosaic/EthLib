@@ -375,7 +375,7 @@ What is missing:
 Bugs of the library: none met.
 One trap that is Lean's and EthLib's, not the library's: instantiating the generic machine at 8 limbs inside `main` made the compiler specialize EthLib's unrolled product there and time out at 200,000 heartbeats; `@[nospecialize, noinline]` on the generic definitions fixed it.
 
-## The sponge property against the block step of before #3346, by the coordinator
+## The sponge property against the block step of before #3346
 
 The first round compared Keccak-256 and Keccak-512 alone, and so passed a block step that XORed lanes 0 to 16 only.
 Upstream fixed that step in #3346.

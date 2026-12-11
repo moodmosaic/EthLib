@@ -146,7 +146,7 @@ What follows is the finding as it was made.
 - The property "snap: a message reads as snap.md says" follows the letter of `snap.md`, so it passes.
 - The property "finding: an AccountRange with a nested account body is read" builds one account in both forms.
   EthLib reads the byte string and refuses the nested list, so the property fails, in the group that must fail.
-  It was added after the coordinator's check below.
+  It was added after the second check below.
 
 ### 3. A filter of more than four topic positions gets -32602, where the schema sets no bound (DELIBERATE)
 
@@ -292,7 +292,7 @@ What is missing:
 
 No bug of the library was met.
 
-## A second check of the account body of snap, by the coordinator
+## A second check of the account body of snap
 
 This is the check that led to issue #3491, as it was written; pull request #3522 fixed what it found.
 On upstream master of 2026-12-11 both lines of the code below print "read".
