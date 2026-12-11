@@ -72,8 +72,8 @@ def txEnv (fork : Fork) (big : Bool := false) : TransactionEnvironment fork wher
   origin := callerAddress
   gasPrice := if big then 2 ^ 255 + 10 else 10
   blobVersionedHashes := fun _ =>
-    [Vector.ofFn fun i => if i.val = 0 then 0x01 else 0xb1,
-     Vector.ofFn fun i => if i.val = 0 then 0x01 else 0xb2]
+    [⟨Vector.ofFn fun i => if i.val = 0 then 0x01 else 0xb1⟩,
+     ⟨Vector.ofFn fun i => if i.val = 0 then 0x01 else 0xb2⟩]
 
 /-- An account of the state before a run. -/
 structure PreAccount where
