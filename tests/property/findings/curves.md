@@ -1,7 +1,7 @@
 # Public-key cryptography: what the property tests found
 
 The driver is `Property/Curves.lean`, with its modules under `Property/Curves/`.
-The oracle is `oracle/curves.py`, with `curves_model.py`, `curves_bls.py`, `curves_kzg.py`, `curves_xmss.py`, `curves_sphincs.py` and, since the third round, `curves_extra.py`.
+The oracle is `oracle/curves.py`, with `curves_model.py`, `curves_bls.py`, `curves_kzg.py` and, since the third round, `curves_extra.py`.
 `oracle/requirements-curves.txt` lists the references and their versions.
 
 ```bash
@@ -16,6 +16,35 @@ The third round measured what the properties of the first had reached; its repor
 
 A slow property runs a fraction of the cases asked for; the table gives the number it ran.
 
+## On upstream master of 2026-12-11
+
+The driver was last run on upstream master of 2026-12-11.
+At 100 cases 87 properties pass, with the exit code 0 in 76 seconds; at 1,000 cases they pass with every minimum met, in 10 minutes.
+The tables below name EthLib's definitions as that tree does.
+Their counts and shares are those of the rounds, but for the rows of the properties that this section names, which are of the run on that tree.
+
+Upstream removed three schemes, and the 14 properties on them are gone, with `oracle/curves_xmss.py` and `oracle/curves_sphincs.py`:
+
+- leanXMSS, in pull request #5461: `xmss verifies valid signatures only`, `xmss codewords`, `xmss path to the root`, `xmss leaf of a one-time signature`, `xmss public parameter and subtrees`, `xmss one-time signature`, `every: addresses of leanXMSS`, `every: paths of a small subtree of leanXMSS`.
+- The VRF tree, in #5466: `vrf verifies valid openings only`, `vrf secret, output and mix`.
+- leanSPHINCS, in #5460: `sphincs signs, verifies and refuses changes`, `sphincs digest fields`, `every: codewords of leanSPHINCS`, `every: addresses of leanSPHINCS`.
+
+Their rows are out of every table below, and so is what the rounds said of them alone.
+
+Three changes of upstream changed what a property states or draws:
+
+- secp256k1 left the Montgomery form on eight limbs of 32 bits for one on four words of 64 bits, in #3501 and #3867.
+  `Montgomery limbs are the integers mod p` now runs on `Secp256k1.Montgomery`: the sum, the difference, the product, the square, the half, the inverse, the two fused products `a b - c d` and `a b - c^2`, and the square root against Euler's criterion.
+  The form has no negation, power or bytes of its own, so those three assertions went; the kernels driver keeps them on the limbs, at any modulus.
+  One operand in three is drawn by its stored words, at the edges of zero and of `p`.
+  `Montgomery limbs read bytes at an offset` reads at `Fr` of BLS12-381, the modulus of eight limbs that EthLib still has.
+- The scalar products take no fuel since #5013: `mulBits fuel k` is `mulNat k`, on every curve.
+  The group laws call `mulNat`, and `bn twist outside the subgroup` lost its generated fuel and its two classes of a fuel that is too short.
+- `expandMessageXmd` refuses an empty tag since #5350; see finding 5.
+  `bls expand_message_xmd`, `bls hash to G2`, `every: core BLS operations under any tag` and `every: any count of field elements` expect an error under an empty tag, where they expected the bytes, the point, the signature and the elements.
+
+The other changes are renames, which the tables follow: a key, a commitment and a proof are structures over their bytes, `G2` is `G1` over `Fp2`, and `mulModulus` is `mulGroupOrder`.
+
 ## Result
 
 No property found a place where EthLib deviates from its source.
@@ -26,10 +55,10 @@ This is a negative result on the inputs generated, not a proof: see Not covered.
 
 | Property | EthLib definitions | Answer from | Cases | Result |
 | --- | --- | --- | --- | --- |
-| Montgomery limbs are the integers mod p | `Montgomery.ofNat`, `toNat`, `add`, `sub`, `mul`, `neg`, `pow`, `inv`, `ofFin`, `toFin`, `toBytesBE` (8 limbs, secp256k1 `Fp`) | `Nat` | 2000 | pass |
-| Montgomery limbs read bytes at an offset | `Montgomery.ofBytesBE` | `Nat` | 2000 | pass |
+| Montgomery limbs are the integers mod p | `Secp256k1.Montgomery.ofFin`, `toFin`, `add`, `sub`, `mul`, `square`, `halve`, `inv`, `productDiff`, `productSubSquare`, `sqrt`; `Fp.sqrt`, `Fp.inv` (four words of 64 bits) | `Nat` | 2000 | pass |
+| Montgomery limbs read bytes at an offset | `Montgomery.ofBytesBE` (8 limbs, `Fr` of BLS12-381) | `Nat` | 2000 | pass |
 | the Euclidean inverse gives the gcd | `euclid`, `Fin.inverse`, any modulus | `Nat.gcd` | 2000 | pass |
-| Jacobian formulas over 7, 23, 251 | `Jacobian.add`, `double`, `mulBits`, `mulAdd`, `toAffine`, any `a`, any `Z` | affine group law of SEC 1 on `Nat` | 3 x 2000 | pass |
+| Jacobian formulas over 7, 23, 251 | `Jacobian.add`, `double`, `mulNat`, `mulAdd`, `toAffine`, any `a`, any `Z` | affine group law of SEC 1 on `Nat` | 3 x 2000 | pass |
 | k1 signs as RFC 6979 with low s | `Secp256k1.Ecdsa.sign`, `signWith`, `nonceSeed` | model of RFC 6979 and SEC 1; coincurve | 1000 | pass |
 | k1 verifies as SEC 1 | `Ecdsa.verify` on 14 kinds of change | model of SEC 1 section 4.1.4; coincurve on low s | 1000 | pass |
 | k1 verifies a signature with x_R >= n | `Ecdsa.verify` | crafted by the oracle, model | 1000 | pass |
@@ -37,15 +66,15 @@ This is a negative result on the inputs generated, not a proof: see Not covered.
 | k1 recovers as SEC 1, and at the edges | `Ecdsa.recover` | model; coincurve; eth-keys | 2 x 1000 | pass |
 | k1 decodes SEC 1 encodings only | `Point.decode`, `decompress`, `Fp.ofBytes` | coincurve, hybrid forms excluded | 1000 | pass |
 | k1 encodings read back | `encodeCompressed`, `encodeUncompressed` | coincurve | 1000 | pass |
-| k1 group law | `Point.add`, `mul`, `mulAdd`, `mulBits`, `neg`, `toJacobian`, `ofJacobian` | model | 1000 | pass |
+| k1 group law | `Point.add`, `mul`, `mulAdd`, `mulNat`, `neg`, `toJacobian`, `ofJacobian` | model | 1000 | pass |
 | k1 ECDH, address | `ecdh`, `address`, `addressOfPrivateKey` | model; eth-keys | 2 x 1000 | pass |
 | k1 field kernels | `Fp.pow`, `inv`, `sqrt`, `Fn.pow`, `inv` | `Nat` | 1000 | pass |
 | r1 signs as RFC 6979 | `Secp256r1.Ecdsa.sign` | model; OpenSSL deterministic ECDSA | 1000 | pass |
 | r1 verifies as SEC 1, and at the edges | `Secp256r1.verify` | model; OpenSSL | 2 x 1000 | pass |
 | r1 decodes the uncompressed encoding only | `decodeUncompressed`, `encodeUncompressed` | OpenSSL | 1000 | pass |
-| r1 group law | `Point.add`, `mul`, `mulAdd`, `mulBits` | model | 1000 | pass |
-| bn G1 group law | `AltBn128.Point.add`, `neg`, `mulBits` | model | 2000 | pass |
-| bn G2 group law | `Point2.add`, `mulBits` | py_ecc | 500 | pass |
+| r1 group law | `Point.add`, `mul`, `mulAdd`, `mulNat` | model | 1000 | pass |
+| bn G1 group law | `AltBn128.Point.add`, `neg`, `mulNat` | model | 2000 | pass |
+| bn G2 group law | `Point2.add`, `mulNat` | py_ecc | 500 | pass |
 | bn pairing value | `pairing`, `millerLoop`, `finalExponentiation` | py_ecc, all 12 coefficients | 100 | pass |
 | bn pairing check | `pairingCheck` on 10 shapes of pairs | py_ecc | 100 | pass |
 | bls Fr and Fp are the integers mod r and p | `Fr.*`, `Fp.*`, `fromBytesBE`, `toBytesBE`, `Fp.sqrt` | `Nat` | 1000 | pass |
@@ -53,10 +82,10 @@ This is a negative result on the inputs generated, not a proof: see Not covered.
 | bls square root in Fp2 | `Fp2.sqrt` | Euler's criterion on the norm | 1000 | pass |
 | bls G1 decompression and key validation | `G1.uncompress`, `compress`, `inSubgroup`, `keyValidate` | arkworks; py_ecc | 1000 | pass |
 | bls G2 decompression | `G2.uncompress`, `compress`, `inSubgroup` | arkworks; py_ecc | 1000 | pass |
-| bls G1 and G2 group law | `add`, `addMixed`, `addGeneral`, `double`, `neg`, `mulNat`, `mul`, `mulModulus`, `projectiveEq`, off the subgroup too | py_ecc | 2 x 250 | pass |
+| bls G1 and G2 group law | `add`, `addMixed`, `addGeneral`, `double`, `neg`, `mulNat`, `mul`, `mulGroupOrder`, `projectiveEq`, off the subgroup too | py_ecc | 2 x 250 | pass |
 | bls multi-scalar multiplication | `G1.msm` | py_ecc, term by term | 250 | pass |
 | bls pairing check | `Bls.pairingCheck` | arkworks | 250 | pass |
-| bls expand_message_xmd | `expandMessageXmd`, long tags, every length | model of RFC 9380; py_ecc | 1000 | pass |
+| bls expand_message_xmd | `expandMessageXmd`, long tags, the empty tag refused, every length | model of RFC 9380; py_ecc | 1000 | pass |
 | bls hash to G2, map to curve | `hashToG2`, `mapToG1`, `mapToG2` | py_ecc; arkworks | 2 x 50 | pass |
 | bls secret keys, signs | `SecretKey.fromBytes`, `skToPk`, `sign`, `popProve` | py_ecc; milagro | 500, 100 | pass |
 | bls verifies | `verify`, `popVerify` on changed keys and signatures | py_ecc; milagro | 100 | pass |
@@ -67,15 +96,6 @@ This is a negative result on the inputs generated, not a proof: see Not covered.
 | kzg commitment, proof at a point, proof of a blob | `blobToKzgCommitment`, `kzgCommitmentToVersionedHash`, `computeKzgProof`, `verifyKzgProof`, `computeBlobKzgProof`, `verifyBlobKzgProof` | c-kzg-4844 | 3 x 100 | pass |
 | kzg batch verification of blobs | `verifyBlobKzgProofBatch` | c-kzg-4844 | 100 | pass |
 | kzg cells, recovery, batch verification of cells | `computeCells`, `computeCellsAndKzgProofs`, `recoverCellsAndKzgProofs`, `verifyCellKzgProofBatch` | c-kzg-4844 | 3 x 40 | pass |
-| xmss verifies valid signatures only | `Xmss.verify`, `decodeSignature`, `decodePublicKey`, `signatureIndex`, encoders | model of the specification | 1000 | pass |
-| xmss codewords, path to the root | `codeword?`, `fold` | model | 2 x 1000 | pass |
-| xmss leaf of a one-time signature | `otsLeaf`, `Internal.findCodeword` | model | 50 | pass |
-| xmss public parameter and subtrees | `schemeSeed`, `publicParamOf`, `node` to level 3 | model | 50 | pass |
-| xmss one-time signature | `otsSign`, `otsPublicLeaf` | model | 5 | pass |
-| vrf verifies valid openings only | `Vrf.verifyBytes`, `verify`, `decodeOpening`, `encodeOpening` | model of `vrf.Verify` | 1000 | pass |
-| vrf secret, output and mix | `secret`, `evaluate`, `mixOutput` | model | 1000 | pass |
-| sphincs signs, verifies and refuses changes | `Sphincs.keyGen`, `sign`, `verify`, encoders and decoders | model of verification; refusal of every changed bit | 100 without the model, 20 with it | pass |
-| sphincs digest fields | `digestLeaves`, `digestTree`, `digestLeaf`, `digestIndex` | `Nat` | 5000 | pass |
 | poly sums, products, values, product bound | `addPolynomialcoeff`, `multiplyPolynomialcoeff`, `evaluatePolynomialcoeff`, `computePowers` | model of the specification on `Nat` | 2000, 100 | pass |
 | poly division | `dividePolynomialcoeff` | inverse of the model's product | 2000 | pass |
 | poly interpolation and vanishing polynomial | `interpolatePolynomialcoeff`, `vanishingPolynomialcoeff` | values at the points | 2000 | pass |
@@ -87,7 +107,7 @@ This is a negative result on the inputs generated, not a proof: see Not covered.
 | KZG blob store (`Command`, madhouse) | 5 commands over `Kzg`: add a blob, verify all, sample cells, lose and recover, open at a point | c-kzg-4844; the cells stored | 40 sequences of 1 to 15, and the deterministic order once | pass |
 
 The counts are the largest run of each property.
-`lake exe curves-property 1000` runs each at 1,000 cases or at the fraction its cost allows: 250 for the BLS group laws, 50 for pairings, BLS signatures and KZG blobs, 20 for KZG cells and SPHINCS signatures, 5 for an XMSS one-time signature.
+`lake exe curves-property 1000` runs each at 1,000 cases or at the fraction its cost allows: 250 for the BLS group laws, 50 for pairings, BLS signatures and KZG blobs, 20 for KZG cells.
 The last full pass at 1,000, group by group, had no failure.
 
 ## Findings
@@ -96,7 +116,7 @@ None of these is a deviation of EthLib from its source.
 
 ### 1. HARNESS (reference quirk): c-kzg copies the cells when all 128 are given
 
-- Definition: `recoverCellsAndKzgProofs`, `EthLib/Cryptography/Kzg/Recovery.lean:138`.
+- Definition: `recoverCellsAndKzgProofs`, `EthLib/Cryptography/Kzg/Recovery.lean:161`.
 - Shrunk counterexample: the zero blob, the indices `0` to `127`, and element 0 of cell 0 replaced by another canonical number, so that the cells are not the values of one polynomial of degree below 4096.
 - EthLib returns the cells of the polynomial that `recoverPolynomialcoeff` gives, cut to 4096 coefficients.
 - c-kzg-4844 2.1.8 returns the 128 input cells unchanged, and the same proofs as EthLib.
@@ -118,11 +138,18 @@ None of these is a deviation of EthLib from its source.
 - py_ecc `decompress_G1` refuses `80 00...00`, the point `(0, 2)` of the curve, because it takes `x = 0` for the point at infinity; EthLib and arkworks decode it, and key validation then refuses it in all three, since it is not in the subgroup.
 - The oracle asks py_ecc under the infinity flag, arkworks at `x = 0`, and both elsewhere.
 
+### 5. HARNESS: the model of the message expansion took an empty tag
+
+- Definition: `expandMessageXmd`, `EthLib/Cryptography/Bls/HashToCurve.lean`.
+- On upstream master of 2026-12-11 three properties failed at 100 cases: `bls expand_message_xmd`, `every: core BLS operations under any tag` and `every: any count of field elements`.
+- Shrunk counterexample of the first: the empty message, the empty tag and the length 0, where EthLib answers the error `expandMessageEmptyDst` and the model answered the empty string.
+- EthLib refuses an empty tag since #5350; before it, EthLib and the model both expanded under one, and the properties passed.
+- The source decides for EthLib: RFC 9380 section 3.1, requirement 2, "Tags MUST have nonzero length."
+- The model now refuses an empty tag, and each property that draws one expects the refusal: of the expansion, of the hash to `G2`, of `coreSign` and of the field elements.
+  The oracle never asked py_ecc under an empty tag: it answered there with its own expansion and its own pairings, and that path is gone.
+
 ## Not covered
 
-- XMSS `keyGen`, `sign`, `path` and VRF `keyGen`, `prove`, `root`: they build `2^16` one-time keys or a tree of `2^32` leaves. The parts were tested instead (one one-time signature, subtrees to level 3, the climb, verification on the repository's four valid signatures), and the composition rests on the vectors of `tests/cryptography`.
-- leanSPHINCS signing has no reference: the model covers verification only, so a signer that deviates from the scheme and still verifies under EthLib's own verifier and the model would pass. The model was checked against the 26 `verify` vectors.
-- The models of leanXMSS, leanSPHINCS and the VRF tree were written from the formulas in EthLib's docstrings and from FIPS 205, since the specification drafts are not in the tree. A formula that is wrong in the docstring and in the code alike is not caught.
 - The value of the BLS12-381 pairing in `Fp12` is not compared here; the kernels driver compares it with py_ecc, coefficient by coefficient (`findings/kernels.md`).
 - `G1.msm` runs its windows as tasks; nothing here tests it under a constrained thread pool.
 - `Bls.Fp6`, `Fp12` and `Bls.Pairing.millerLoop` are reached here only through the pairing check; the kernels driver tests them directly.
@@ -130,7 +157,7 @@ None of these is a deviation of EthLib from its source.
 - `Cryptography/Exports` and the proofs were out of scope in the first round; the third tests the exports of secp256k1 and P-256.
 - Constant time: none of this measures time.
 - `computeChallenge`, `computeVerifyKzgProofBatchChallenge` and `computeVerifyCellKzgProofBatchChallenge` are reached only through the proofs and verifications that use them.
-- `hashToG2` with an empty tag was compared in the first round only through `expand`; since the third round the oracle hashes under any tag, with py_ecc's maps (`h2g2any`).
+- `hashToG2` with an empty tag was compared in the first round only through `expand`; since the third round the oracle hashes under any tag, with py_ecc's maps (`h2g2any`), and since #5350 EthLib and the oracle both refuse an empty tag.
 
 ## Notes on lean-hedgehog
 
@@ -173,8 +200,8 @@ The first table below is read from the reports of a run made before any generato
 
 ```bash
 cd tests/property
-lake exe curves-property 1000                      # Every group, with the shares: 20 minutes.
-lake exe curves-property                           # 100 cases, no minimum asked: 3 minutes.
+lake exe curves-property 1000                      # Every group, with the shares: 10 minutes.
+lake exe curves-property                           # 100 cases, no minimum asked: 76 seconds.
 HEDGEHOG_ONLY="bls verifies" lake exe curves-property 1000
 lake exe curves-property 1000 kzg                  # Only the groups whose name contains `kzg`.
 ```
@@ -223,11 +250,6 @@ A class under about 3% is marked **low**; a class at 0% was never tested by the 
 | kzg recovery | 20 | recovered 50% (64 cells 40%), three errors 10% to 20% | 65 to 127 cells 5%, 128 cells 5% |
 | kzg batch verification of cells | 20 | -- | **no cell 100%: the property never verified a cell** |
 | poly cosets, poly of a cell | 250 | -- | cell index 0 or 127 at 2% |
-| xmss verifies | 1000 | accepted 11%, bottom not a codeword 27%, top 27%, other root 21%, length 14% | bottom randomizer 0.1%, siblings 2% |
-| xmss codewords | 1000 | codeword 32%, sum 105 13%, 107 13%, tail 27% | none that matters |
-| xmss one-time signature | 5 | -- | **top layer 0%** (5 cases) |
-| vrf verifies | 1000 | accepted 21%, each change 6% to 23% | none |
-| sphincs signs and verifies | 20 | bottom not a codeword 100%, middle 55%, top 25% | **the last comparison with the root: 10%, 2 cases; top sibling 5%** |
 | G1 accumulator | 250 | every step 9% to 49% | none |
 | RFC 6979 nonces | 1000 | second candidate 81%, ten or more 20% | a candidate `≥ n` 0% (it has probability `2^-128`) |
 | BLS signers, madhouse | 50 | -- | **a signature made 6%, a second key 4%, an aggregate of several keys 0%, tamper 0%** |
@@ -253,8 +275,6 @@ What the table says:
 - The decoder of `G2` gets points whose `y` is real, which the oracle finds by a cube root in `Fp2`, since a random point never has one.
 - The map to `G1` gets the two `u` with `Z u^2 = -1`, and the 16 `u` whose point of `E'` is in the kernel of the 11-isogeny, which the oracle finds by the roots of the denominators.
 - A multi-scalar multiplication draws the bit length of its largest scalar first, evenly from 1 to 255, so that the count of windows is spread from 1 to 32 and not 32 in most cases.
-- A signature of leanXMSS or leanSPHINCS is changed in a field drawn by its kind first: a randomizer, a counter and a sibling are as common as a chain value.
-  The first round drew the field of leanXMSS from 149 of 151, so the last two siblings of the top layer were reached only by the change of any bit of the signature.
 - The nonce generator of RFC 6979 runs at any order of 256 bits, not only that of secp256k1.
 
 A run of 500 cases or more now requires a minimum share of each class that matters.
@@ -264,14 +284,15 @@ The full runs of this round met them all; a minimum that fails on a later seed w
 
 ### After: the shares of the last full run
 
-`lake exe curves-property 1000`: 101 properties, all pass, with every minimum met, in 20 minutes.
+`lake exe curves-property 1000` of the third round: 101 properties, all passed, with every minimum met, in 20 minutes.
+Of those, 87 are left on upstream master of 2026-12-11; the rows of the seven that changed there are of the run on that tree.
 The table is of a run of the same binary with one process for each group, which takes 5 minutes on 13 cores.
 A share moves by a few points from one run to the next.
 
 | Property | Cases | Shares, with the minimum asked where one is |
 | --- | --- | --- |
-| Montgomery limbs are the integers mod p | 1000 | a is p or more, so it is reduced 18.9%; a is zero mod p 24%; a + b is p or more 23%; a is below b, so the difference borrows 47.1% |
-| Montgomery limbs read bytes at an offset | 1000 | refused: exactly p 7.4% (min 1); refused: above p 6.4% (min 2); the buffer ends before the 32 bytes 23.9% (min 8); read: a number below p 86.2% |
+| Montgomery limbs are the integers mod p | 1000 | a is p or more, so it is reduced 11%; a is zero mod p 24.3%; a + b is p or more 25.6%; a is below b, so the difference borrows 45%; the words of a are odd, so the half adds p first 41.3%; the words of a are within 3 of zero or of p 30.1%; a is a square 65.6%; a is no square 34.4% |
+| Montgomery limbs read bytes at an offset | 1000 | refused: exactly p 7% (min 1); refused: above p 19.8% (min 2); the buffer ends before the 32 bytes 27.3% (min 8); read: a number below p 73.2% |
 | the Euclidean inverse gives the gcd | 1000 | coprime, so an inverse 66.3%; not coprime, so no inverse 33.7%; zero 16%; the modulus is 1 1.6% |
 | Jacobian formulas over 7 | 1000 | P = Q, a doubling 31.7%; P = -Q, the point at infinity 33.3%; P is at infinity 10.1%; Q is at infinity 8%; P has order two 13.9%; a = 0 13.5%; the scalar is zero 2% |
 | Jacobian formulas over 23 | 1000 | P = Q, a doubling 26.3%; P = -Q, the point at infinity 27.7%; P is at infinity 10%; Q is at infinity 8.5%; P has order two 4.8%; a = 0 4%; the scalar is zero 1.7% |
@@ -298,7 +319,7 @@ A share moves by a few points from one run to the next.
 | r1 verification on bytes, as the bindings call it | 1000 | refused by a coordinate of p or more 11.7% (min 2); refused by a length 39.3% (min 10); verify: 1 36% (min 8); verify: 0 13% (min 2); verify: error 51% |
 | bn G1 group law | 1000 | P + Q with P = Q, a doubling 17.1% (min 5); P + Q with P = -Q, the point at infinity 16.8% (min 5); the scalar is r 16.5% (min 6); P + Q with two other points 26.9%; P is at infinity 26%; Q is at infinity 30.6%; the scalar is 1 3.2% |
 | bn G2 group law | 250 | P + Q with P = Q, a doubling 12.4% (min 3); P + Q with P = -Q, the point at infinity 14.4% (min 5); P + Q with two other points 24.8%; P is at infinity 28.8%; Q is at infinity 43.2%; the scalar is 1 4%; the scalar is r - 1 3.2% |
-| bn twist outside the subgroup | 250 | P + Q with P = Q, a doubling 17.6% (min 5); P + Q with P = -Q, the point at infinity 20% (min 5); P + Q with two other points 33.6% (min 8); the scalar is r, and the multiple is not the point at infinity 26.4% (min 5); Q is at infinity 24%; the scalar does not fit the fuel 13.6%; no fuel 5.6% |
+| bn twist outside the subgroup | 250 | P + Q with P = Q, a doubling 21.6% (min 5); P + Q with P = -Q, the point at infinity 18.8% (min 5); P + Q with two other points 30.4% (min 8); the scalar is r, and the multiple is not the point at infinity 24.8% (min 5); Q is at infinity 22.4% |
 | bn pairing value | 50 | -- |
 | bn pairing check | 50 | the product is one 82% (min 25); the product is not one 18% (min 2); no pair 12%; one pair 12%; three pairs 38%; a pair with the point at infinity of G1 18%; a pair with the point at infinity of G2 20% |
 | bls Fr and Fp are the integers mod r and p | 1000 | Fr: 32 bytes of exactly r, refused 9.4% (min 2); Fr: 32 bytes of a number above r, refused 23.1% (min 6); Fp: 48 bytes of exactly p, refused 9.9% (min 3); Fp: 48 bytes of a number above p, refused 29.1% (min 9); Fr: 32 bytes of a number below r, decoded 67.5%; Fr: zero 24.4%; Fr: a division by zero 23.3% |
@@ -310,8 +331,8 @@ A share moves by a few points from one run to the next.
 | bls G2 group law | 250 | P + Q with P = Q, a doubling 16.8% (min 4); P + Q with P = -Q, the point at infinity 19.2% (min 7); P is outside the subgroup 40% (min 10); P is at infinity 25.6%; Q is at infinity 26%; P + Q with two other points 28.4%; the scalar is zero 15.2% |
 | bls multi-scalar multiplication | 250 | 2 to 8 windows 10.8% (min 4); 9 to 16 windows 10% (min 5); 17 to 31 windows 22% (min 8); 32 windows 20.4% (min 7); a zero scalar among others 36.4% (min 13); a point twice 38.4% (min 12); no term 14% |
 | bls pairing check | 250 | the product is one 79.2% (min 25); the product is not one 20.8% (min 5); no pair 7.2%; one pair 16.4%; three pairs 30.8%; a pair with the point at infinity of G1 13.6%; a pair with the point at infinity of G2 13.2% |
-| bls expand_message_xmd | 1000 | length 0, no block kept 3.6% (min 1); length of whole blocks, two or more 19.4% (min 6); length 8160, the 255 blocks 3.6% (min 1); refused: 8161 to 65535, too many blocks 7.2% (min 1); refused: above 65535 8.1% (min 3); tag empty 6.9% (min 1); tag of 255 bytes, the longest kept 4.8% (min 1); tag of 256 bytes, the shortest hashed 5.2% (min 1); tag above 256 bytes, hashed 10.2% (min 3) |
-| bls hash to G2 | 50 | u0: g(x1) is a square, so x1 48% (min 12); u0: g(x1) is not a square, so x2 52% (min 12); u0: the exceptional case, a zero denominator 0%; u0: the sign of y is changed 38%; u0: the sign of y is kept 62%; u0: y has c0 = 0, so its sign is that of c1 0%; u0: the isogeny has a zero denominator 0% |
+| bls expand_message_xmd | 1000 | length 0, no block kept 4.5% (min 1); length of whole blocks, two or more 21.3% (min 6); length 8160, the 255 blocks 3.1% (min 1); refused: 8161 to 65535, too many blocks 5.8% (min 1); refused: above 65535 9.2% (min 3); refused: tag empty 4.8% (min 1); tag of 255 bytes, the longest kept 5.1% (min 1); tag of 256 bytes, the shortest hashed 5% (min 1); tag above 256 bytes, hashed 10.7% (min 3) |
+| bls hash to G2 | 50 | refused: tag empty 18%; u0: g(x1) is a square, so x1 38% (min 12); u0: g(x1) is not a square, so x2 44% (min 12); u0: the exceptional case, a zero denominator 0%; u0: the sign of y is changed 36%; u0: the sign of y is kept 46%; u0: y has c0 = 0, so its sign is that of c1 0%; u0: the isogeny has a zero denominator 0% |
 | bls map to curve | 50 | G2: the exceptional case, a zero denominator 28% (min 2); G1: the exceptional case, a zero denominator 48% (min 2); G1: g(x1) is a square, so x1 70% (min 10); G1: g(x1) is not a square, so x2 30% (min 10); G1: the isogeny has a zero denominator 18% (min 4); G2: g(x1) is a square, so x1 56%; G2: g(x1) is not a square, so x2 44% |
 | bls secret keys | 250 | 32 bytes of a number in [1, r - 1], accepted 39.2% (min 12); refused: zero 10.8% (min 2); refused: exactly r 5.6% (min 1); refused: above r 16.8% (min 4); refused: 31 bytes 10%; refused: 33 bytes 9.2%; refused: no byte 8.4% |
 | bls signs | 50 | message above 55 bytes 52% (min 8); message empty 18%; message of 1 to 55 bytes 30%; the key is 1 or r - 1 14% |
@@ -338,16 +359,6 @@ A share moves by a few points from one run to the next.
 | poly evaluation form | 100 | the point is in the domain, so the value is an entry 51%; the point is outside the domain, the barycentric formula 41%; the point is zero 7%; refused: not 4096 values 16%; the polynomial is zero 51% |
 | poly of a cell | 250 | refused: 63 values 9.2%; refused: 65 values 10.4%; the cell index 0 or 127 20.8% |
 | poly packed indices | 1000 | decoded 21%; decoded: no index 4.6%; refused: a ragged buffer 79%; an index of 2^63 or more 42.3% |
-| xmss verifies valid signatures only | 1000 | accepted 10.2% (min 3); refused: a wrong length 13.8% (min 4); refused: the bottom digest is not a codeword 33.5% (min 8); refused: the top digest is not a codeword 22% (min 7); refused: the path ends at another root 20.5% (min 6); changed: the length of the message 4.1%; changed: the leaf index 9.3% |
-| xmss codewords | 1000 | a codeword 32.8% (min 10); refused: the sum is 105 16.8% (min 4); refused: the sum is 107 14.8% (min 4); refused: the sum is 106 and a last digit is not zero 23.4% (min 7); refused: another sum 12.2%; refused: only digit 63 is not zero, at sum 106 1.8% |
-| xmss path to the root | 1000 | the bottom layer 49.5% (min 15); the top layer 50.5% (min 15); a key index below 2^16 47.2% (min 14); a key index of 2^16 or more, past the 16 levels 52.8% (min 14); the key index 2^32 - 1 6.8%; the key index 0, a left child at every level 20%; the key index 65535, a right child at every level 13.3% |
-| xmss leaf of a one-time signature | 50 | a leaf, from a codeword 46% (min 15); refused: the digest is not a codeword 54% (min 10); a message of 32 bytes 68%; a message of 16 bytes, a root 32%; the top layer 50%; a chain starts at digit 0 46%; a chain starts at digit 1 46% |
-| xmss public parameter and subtrees | 50 | the top layer 46%; the last node of its level 28% |
-| xmss one-time signature | 5 | the top layer 80%; a message of 16 bytes, a root 60% |
-| vrf verifies valid openings only | 1000 | accepted 20.5% (min 6); refused 79.5% (min 25); changed: nothing 20.5%; accepted after a change 0%; the index 0, a left child at every level 10.5%; the index 2^32 - 1, a right child at every level 4%; an index of 2^31 or more, the last level 40.5% |
-| vrf secret, output and mix | 1000 | the index 0 17.4%; the index 2^32 - 1 4.8%; an index of 2^24 or more, four bytes 65.7% |
-| sphincs signs, verifies and refuses changes | 20 | refused: the top digest is not a codeword 55% (min 10); refused: the bottom digest is not a codeword 100% (min 25); refused: the path ends at another root 55% (min 20); refused: the middle digest is not a codeword 60% (min 8); accepted 100%; changed: a length 85%; refused: a wrong length 85% |
-| sphincs digest fields | 1000 | every bit clear 17.3%; every bit set 19.2%; byte 30 has a bit above the 18 of the tree 81.9% |
 | G1 accumulator against a scalar (StateMachine) | 250 | add: the accumulator itself, a doubling 13.6% (min 4); add: its opposite, the point at infinity 16.4% (min 4); add a Jacobian form: the accumulator itself, a doubling 15.2% (min 3); a step from the point at infinity 72.4%; double 48.4%; multiply by zero 22%; multiply by one 6.8% |
 | RFC 6979 nonce generator (StateMachine) | 1000 | a second candidate or a later one, after a rejection 80.3% (min 25); the hash is the order or more, so it is reduced 22.4% (min 4); another order of 256 bits 53% (min 8); ten candidates or more 19.6%; a candidate of the order or more, which a signer rejects 33%; the order of secp256k1 23.3%; the order of P-256 23.7% |
 | BLS signers (Command, madhouse) | 50 | a signature is made 78% (min 20); a second key or a later one is registered 80% (min 20); one message: the aggregate of several keys verifies 32% (min 10); one message: the keys sum to infinity, refused 14% (min 2); several messages: an aggregate of two or more 30% (min 2); tamper refused: the pairing 32% (min 4); the empty set 74% |
@@ -355,9 +366,9 @@ A share moves by a few points from one run to the next.
 | KZG blob store (Command, madhouse) | 20 | a blob is stored 95% (min 30); a second blob or a third is stored 70% (min 25); sample: cells verify 45% (min 5); a blob is stored twice 35%; a constant blob is stored, whose proof is the point at infinity 25%; batch: no blob 30%; batch: one blob verifies 45% |
 | KZG blob store (Command, deterministic) | 1 | a blob is stored 100%; a second blob or a third is stored 100%; a blob is stored twice 100%; a constant blob is stored, whose proof is the point at infinity 0%; batch: no blob 0%; batch: one blob verifies 100%; batch: two or three blobs verify 100% |
 | every: the two tags of the proof-of-possession scheme | 1 | -- |
-| every: core BLS operations under any tag | 50 | verified under its own tag 20% (min 15); refused under another tag 40% (min 4); an aggregate verified under its own tag 60% (min 20); the tag of the message scheme of Ethereum 10%; the tag of another scheme of the draft 28%; no tag 12%; a tag of 255 bytes, the longest kept 10% |
+| every: core BLS operations under any tag | 50 | verified under its own tag 32% (min 15); refused under another tag 30% (min 4); an aggregate verified under its own tag 62% (min 20); the tag of the message scheme of Ethereum 12%; the tag of another scheme of the draft 36%; no tag, so no signature 8%; a tag of 255 bytes, the longest kept 10% |
 | every: a signature is no proof of possession | 20 | -- |
-| every: any count of field elements | 250 | 63 to 65 elements 34.8%; refused: more than 255 blocks 22.4%; 2 elements 9.6%; 5 elements 10.4%; 4 elements 10.8%; 1 elements 10.8%; 3 elements 10.4% |
+| every: any count of field elements | 250 | 63 to 65 elements 37.2%; refused: more than 255 blocks 26.4%; refused: no tag 13.2%; 0 elements 12.8%; 2 elements 10%; 5 elements 12.4%; 4 elements 8.8%; 1 elements 10%; 3 elements 8.8% |
 | every: the sign of a coordinate | 1000 | Fp2: the imaginary part is zero, so the real part decides 39% (min 12); Fp2: the imaginary part decides 61% (min 20); a real part of (p - 1) / 2, the last smaller one 6.3% (min 1); a real part of (p + 1) / 2, the first larger one 4.1% (min 1); sgn0: the real part is zero, so the imaginary part decides 5.8% (min 2); zero 2.2% |
 | every: powers in any modulus | 1000 | the exponent does not fit the fuel 38.5% (min 5); the modulus is 1 1.5%; the modulus is even 48.5%; no fuel, so the power is one 3.4%; the exponent is zero 3.2%; the base is zero mod the modulus 5.9% |
 | every: the cofactor of G2 is h_eff | 50 | a point outside the subgroup 30% (min 8); a point of the subgroup 38% (min 8); the point at infinity 32% |
@@ -367,16 +378,11 @@ A share moves by a few points from one run to the next.
 | every: the evaluation form over any domain | 1000 | the point is in the domain 57.1% (min 18); the point is outside the domain 42.9% (min 13); the point is the last of the domain 5.8% |
 | every: the FFT of any length | 250 | a length that is no power of two 85.6% |
 | every: the FFT in G1 | 50 | a point at infinity among them 74% |
-| every: addresses of leanXMSS | 1000 | a type that the scheme uses 72.6%; another type 27.4%; a chain position above zero 86.3%; the third field has bit 23, the layer bit 36.5%; the last field is 2^32 - 1 7.2% |
-| every: paths of a small subtree of leanXMSS | 50 | the top layer 40%; the last subtree of its level 34% |
-| every: codewords of leanSPHINCS | 1000 | a codeword 40.3% (min 12); refused: the sum is 127 19.6% (min 6); refused: the sum is 129 19.4% (min 4); refused: another sum 20.7%; every digit zero, or every digit three 10.9% |
-| every: addresses of leanSPHINCS | 1000 | the tree has more than 32 bits 61.3%; the tree is 2^64 or more, so it is reduced 17.8%; a word of 2^32 or more, so it is reduced 78%; an index of 2^26 or more, past the hypertree 16.8% |
 
 Classes that stay at 0%, and why:
 
 - `bls hash to G2`: the exceptional case of the SWU map, a `y` with `c0 = 0` and the kernel of the isogeny cannot be reached through a hash; the map to curve reaches the first, the sign function is tested by itself, and the third is unreachable (see below).
 - `r1 verifies at the edges`: no case is accepted, since `r` and `s` are numbers at the edges and not a signature; `r1 verifies as SEC 1` accepts 30%.
-- `vrf verifies`: no changed opening is accepted, which is the claim.
 - A candidate nonce of the order or more is common in the state machine (30%), where the order is any; in `sign` it has probability `2^-128`.
 
 ### The every-parameter rule: what was added
@@ -387,11 +393,11 @@ All pass.
 | Property | EthLib definitions | Parameters varied | Reference | Cases |
 | --- | --- | --- | --- | --- |
 | every: the two tags of the scheme | `Signatures.DST`, `POP_DST` | -- | py_ecc `G2ProofOfPossession` | 1 |
-| every: core BLS operations under any tag | `coreSign`, `coreVerify`, `coreAggregateVerify`, `aggregate` | the tag: the four of the draft (`NUL`, `AUG`, `POP`, the proof tag), none, 1 to 40 bytes, 255, 256 and 300 bytes; another tag, message or key at verification | py_ecc `_CoreSign`, `_CoreVerify`, `_CoreAggregateVerify`; the hash to `G2` under any tag by py_ecc's maps | 50 |
+| every: core BLS operations under any tag | `coreSign`, `coreVerify`, `coreAggregateVerify`, `aggregate` | the tag: the four of the draft (`NUL`, `AUG`, `POP`, the proof tag), none, which is refused, 1 to 40 bytes, 255, 256 and 300 bytes; another tag, message or key at verification | py_ecc `_CoreSign`, `_CoreVerify`, `_CoreAggregateVerify`; the hash to `G2` under any tag by py_ecc's maps | 50 |
 | every: a signature is no proof of possession | `sign`, `verify`, `popProve`, `popVerify` | the key | the claim: each verifies under its own tag only | 20 |
-| every: any count of field elements | `HashToCurve.hashToFieldFp2`, `fpFromBytesL` | a count of 0 to 5, and 63, 64 and 65 at the limit of 255 blocks; any tag | the bytes of the expansion read on `Nat` | 250 |
-| every: the sign of a coordinate | `Fp.signBit`, `Fp2.signBit`, `HashToCurve.sgn0Fp`, `sgn0Fp2` | both halves of the field at their edges, an imaginary part of zero, a real part of zero | the Zcash encoding; RFC 9380 section 4.1, on `Nat` | 1000 |
-| every: powers in any modulus | `Secp256k1.Fin.powBits` | any modulus from 1 to `2^300`, any fuel from 0 to 300, an exponent past the fuel | `Nat` | 1000 |
+| every: any count of field elements | `HashToCurve.hashToFieldFp2`, `fpFromBytesL` | a count of 0 to 5, and 63, 64 and 65 at the limit of 255 blocks; any tag, and none, which is refused | the bytes of the expansion read on `Nat` | 250 |
+| every: the sign of a coordinate | `Fp.signBit`, `Fp2.signBit`, `BaseField.sgn0`, `Fp2.sgn0` | both halves of the field at their edges, an imaginary part of zero, a real part of zero | the Zcash encoding; RFC 9380 section 4.1, on `Nat` | 1000 |
+| every: powers in any modulus | `Base.powBits` | any modulus from 1 to `2^300`, any fuel from 0 to 300, an exponent past the fuel | `Nat` | 1000 |
 | every: the cofactor of G2 is h_eff | `HashToCurve.clearCofactor`, `H_EFF_G2`, `psi`, `psi2`, `mulNegX` | any point of the twist, also outside the subgroup | py_ecc `multiply` by the number of RFC 9380 section 8.8.2 | 50 |
 | every: a child key of any parent | `KeyDerivation.deriveChildSk`, `parentSkToLamportPk`, `ikmToLamportSk` | the parent key: 1, 255, 256, `2^248 - 1`, `2^248`, `r - 1`, any; the index at the edges of 32 bits | model of ERC-2333 | 250 |
 | every: all 128 cells of a blob | `computeCellsAndKzgProofs`, `verifyCellKzgProofBatch`, `recoverCellsAndKzgProofs` | every cell index from 0 to 127, in 8 batches of 16; a proof of the next cell at one place; recovery from 64 cells in a row, from 63 and from 129 | c-kzg-4844 | 4 blobs |
@@ -399,11 +405,7 @@ All pass.
 | every: the evaluation form over any domain | `evaluatePolynomialInEvaluationFormAux`, `rootsOfUnityBrp`, `Fr.batchInverse` | a domain of 1 to 128 points; a point in it, the last of it, outside it | Horner's rule on `Nat` | 1000 |
 | every: the FFT of any length | `fftField`, `fftFieldIter`, `cosetFftField`, `shiftVals` | 1 to 128 values; a length that is no power of two; roots of another length | the sum it stands for; the docstring for the other shapes | 250 |
 | every: the FFT in G1 | `fftG1`, `fftG1Vector` | 1, 2, 4 and 8 points, the point at infinity among them; 3 points | py_ecc, by the scalars | 50 |
-| every: addresses of leanXMSS | `encodeAddress`, `layerHi`, `AddressType.code` | every type from 0 to 31, every position from 0 to 7, both other fields at their edges, both layers | model | 1000 |
-| every: paths of a small subtree of leanXMSS | `Xmss.build`, `Merkle.Built.path`, `Merkle.path`, `Merkle.climb`, `nodeHash`, `leaves` | levels 0 to 4, both layers, the first subtrees and the last, every leaf below | the model's node; the two paths against each other and against the climb | 50 |
-| every: codewords of leanSPHINCS | `Sphincs.codeword?`, `Internal.digits`, `digitSum` | sums 127, 128 and 129, any sum, all zeros and all threes | model of FIPS 205 Algorithm 4 | 1000 |
-| every: addresses of leanSPHINCS | `Sphincs.adrs`, `encodeAdrs`, `OtsKey.ofIndex`, `adrsFors`, `adrsNode`, `AdrsType.code` | each of the 8 types and 3 layers; a tree up to `2^64 + 1`; words up to `2^33`; an index up to `2^40` | model | 1000 |
-| bn twist outside the subgroup | `AltBn128.Point2.add`, `mulBits`, `isOnCurve` | points of the twist outside `G_2`; equal, opposite, at infinity; a fuel of 0, 1, 8, 255, 256 and 257 | py_ecc | 250 |
+| bn twist outside the subgroup | `AltBn128.Point2.add`, `mulNat`, `isOnCurve` | points of the twist outside `G_2`; equal, opposite, at infinity | py_ecc | 250 |
 | r1 verifies a signature with `x_R >= n` | `Secp256r1.verify`, the comparison of `x_R mod n` with `r` | a crafted `R` whose `x` is in `[n, p)`, which has probability `2^-128` from a signer; then `r + n` in place of `r` | model of SEC 1; OpenSSL | 1000 |
 | k1 operations on bytes, as the bindings call them | `Secp256k1.Exports.verifyExport`, `isLowSExport`, `recoverExport`, `signExport`, `ecdhExport`, `addressExport`, `readHash`, `readPrivateKey`, `readSignature` | a hash, a signature and a key one byte short, one long and empty; a recovery id of 2, 3, 27, 28 and 255; a key of 0 and of `n` or more; every encoding of a public key | coincurve, eth-keys and the model, with the lengths checked in the property | 1000 |
 | r1 verification on bytes, as the bindings call it | `Secp256r1.Exports.verifyExport`, `readPublicKey`, `readCoordinate`, `readHash`, `readSignature` | the same lengths; a coordinate of `p` and of `p + 1` | OpenSSL and the model | 1000 |
@@ -413,11 +415,9 @@ All pass.
 | bls multi-scalar multiplication, extended | `G1.msm`, `msmMaxBits`, `msmDigits`, `msmBuckets`, `msmRunning`, `msmCombine` | the count of windows, by a largest scalar of 0 to 255 bits; a point twice; a point and its opposite | py_ecc, term by term | 250 |
 | kzg recovery, extended | `recoverCellsAndKzgProofs` | the even cells, the odd ones, each half, 63 and 129 cells among the drawn shapes | c-kzg-4844 | 20 |
 
-The new properties were checked for sensitivity by breaking a reference in four places.
-A model of leanSPHINCS that takes the sum 129 for a codeword failed, shrunk to the digest `ff...fc00...00` in 107 shrinks.
+The new properties were checked for sensitivity by breaking a reference in four places, two of them in the models of leanSPHINCS and of leanXMSS, whose properties are gone.
 A child key derived from a parent without its leading zero bytes failed, shrunk to the parent 1 and the index 0 in 3 shrinks.
 A verification that takes any signature under a tag of 43 bytes failed, shrunk to the key 1 and the empty message in 4 shrinks.
-An address of leanXMSS with its third field in big-endian bytes failed, shrunk to the fields `(1, 0)` in 29 shrinks.
 Each reference was then restored and compared with its copy.
 
 ### Findings of the third round
@@ -427,7 +427,7 @@ Two references disagreed with EthLib, each once, and each time the text decides 
 
 #### 3. HARNESS (reference quirk): py_arkworks answers `(0, 0)` in the kernel of the 11-isogeny
 
-- Definition: `MapToCurve.isoMapG1`, `EthLib/Cryptography/Bls/MapToCurve.lean:206`, and `mapToG1` at line 221.
+- Definition: `MapToCurve.isoMapG1`, `EthLib/Cryptography/Bls/MapToCurve.lean:211`, and `mapToG1` at line 234.
 - Shrunk counterexample: `u = 3140998864168905305116999238341094082253376923310959579796412851201896533814081908310962784672298826054629918684568`, one of 16 such `u`.
   Its point of `E'` has an abscissa that is a root of both denominators of the isogeny.
 - EthLib: the identity point.
@@ -453,7 +453,7 @@ open EthLib.Cryptography.Bls
 
 #### 4. HARNESS (reference quirk, and a correction of finding 1): c-kzg answers the values it recovered
 
-- Definition: `recoverCellsAndKzgProofs`, `EthLib/Cryptography/Kzg/Recovery.lean:138`, and `recoverPolynomialcoeff` at line 61.
+- Definition: `recoverCellsAndKzgProofs`, `EthLib/Cryptography/Kzg/Recovery.lean:161`, and `recoverPolynomialcoeff` at line 71.
 - Counterexample, after 26 shrinks: the zero blob, 65 of its cells (the indices 1, 2, 4, 5, 6, 8 and 59 more, in order), and element 0 of the first of them replaced by 1.
   So the 65 cells are the values of no polynomial of degree below 4096.
 - EthLib: cells with SHA-256 `298514bc...`, proofs with SHA-256 `1a435c00...`.
@@ -489,18 +489,14 @@ open EthLib.Cryptography.Bls
 
 ### Not covered, after the third round
 
-- leanXMSS `keyGen`, `sign` and `path` at their real height, and the VRF's `keyGen`, `prove` and `root`: `2^16` and `2^32` leaves.
-  The parts run at heights 0 to 6 against the model, and the paths of a subtree of up to 16 leaves against the climb.
-- leanSPHINCS signing has still no reference of its own: FORS, the PRF and the hypertree are compared through the model of verification, the address encoding and the repository's vectors.
 - `Ecdsa.signWith` beyond its first candidate: a rejected nonce, `unrecoverableNonce` (`x_R ≥ n`) and `noNonce` have probability `2^-128`; only the generator's rejection step is tested, by itself.
 - `keyGenLoop` beyond its first salt, for the same reason.
 - The opening of a blob at each of the 4096 points of the domain: the points are drawn, with `1` and `r - 1` named.
 - Every cell is verified for 4 blobs a run, and a recovery from all 128 cells is a few of 20 cases.
 - The three properties `Jacobian formulas over 7, 23, 251` of this driver keep their first-round generators, with a point of order two and `a = 0` under 1% over 251; the kernels driver tests the same definitions on any curve, with minimums.
-- A sibling of leanXMSS and of leanSPHINCS is labelled by its layer and not by its level; the VRF's siblings are labelled in four groups of eight levels.
-- The exports of BLS, KZG, leanXMSS, leanSPHINCS, the VRF and the key derivations (`Cryptography/Exports`): only those of secp256k1 and P-256 are tested, on bytes.
+- The exports of BLS, KZG and the key derivations (`Cryptography/Exports`): only those of secp256k1 and P-256 are tested, on bytes.
 - `G1.msm` under a constrained thread pool, and constant time.
-- The minimums are not asked of a run below 500 cases, and a property of 5 cases (`xmss one-time signature`) has none.
+- The minimums are not asked of a run below 500 cases.
 
 ### Notes on lean-hedgehog 0.3.0
 

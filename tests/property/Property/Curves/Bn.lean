@@ -26,8 +26,8 @@ def render2 : Point2 → String
   | .infinity => "inf"
   | .affine x y => s!"{x.c0.val},{x.c1.val},{y.c0.val},{y.c1.val}"
 
-def g1 (k : Nat) : Point := Point.mulBits 256 k .generator
-def g2 (k : Nat) : Point2 := Point2.mulBits 256 k .generator
+def g1 (k : Nat) : Point := Point.mulNat k .generator
+def g2 (k : Nat) : Point2 := Point2.mulNat k .generator
 
 /-- A scalar at the edges of `[0, r]` or anywhere below `2 ^ 256`. -/
 def genK : Gen Nat := genNear r
@@ -61,7 +61,7 @@ def group1 (oracle : Oracle) : Property IO := propertyM do
     let (pk, pm) := (g1 k, g1 m)
     render pk === (← oracle.ask ["mul", "bn", toString k, "1,2"])
     render (pk + pm) === (← oracle.ask ["add", "bn", render pk, render pm])
-    render (Point.mulBits 256 wide pm) === (← oracle.ask ["mul", "bn", toString wide, render pm])
+    render (Point.mulNat wide pm) === (← oracle.ask ["mul", "bn", toString wide, render pm])
     ensure (pk.isOnCurve && (pk + pm).isOnCurve) "a point left the curve"
     ensure (pk + pk.neg == .infinity) "P + (-P) is not O"
 
@@ -75,27 +75,24 @@ def group2 (oracle : Oracle) : Property IO := propertyM do
     let (pk, pm) := (g2 k, g2 m)
     render2 pk === (← oracle.ask ["bng2mul", toString k, g])
     render2 (pk + pm) === (← oracle.ask ["bng2add", render2 pk, render2 pm])
-    render2 (Point2.mulBits 256 wide pm) === (← oracle.ask ["bng2mul", toString wide, render2 pm])
+    render2 (Point2.mulNat wide pm) === (← oracle.ask ["bng2mul", toString wide, render2 pm])
     ensure (pk.isOnCurve && (pk + pm).isOnCurve) "a point left the twist"
 
 /-- The sum and the multiple of points of the twist outside `G_2` are py_ecc's.
 
-A multiple of the generator never leaves the subgroup, so these points come from the oracle.
-
-The multiple reads the low `fuel` bits of its scalar, for any fuel. -/
+A multiple of the generator never leaves the subgroup, so these points come from the oracle. -/
 def twist (oracle : Oracle) (special : Specials) : Property IO := propertyM do
   let pick := Gen.element special.bnTwist
   let (a, b) ← forAll (Gen.zip pick pick)
   let (k, m) ← forAll (Gen.zip (Gen.frequency [(1, pure 0), (1, pure 1), (1, pure r),
     (2, genK)]) (Gen.nat (.constant 0 9)))
   let same ← forAll (Gen.element [0, 0, 1, 2, 3])
-  let fuel ← forAll (Gen.frequency [(2, pure 256), (1, Gen.element [0, 1, 8, 255, 257])])
   pure do
     let point (c : List Nat) : Point2 :=
       .affine ⟨Fin.ofNat _ (c.getD 0 0), Fin.ofNat _ (c.getD 1 0)⟩
         ⟨Fin.ofNat _ (c.getD 2 0), Fin.ofNat _ (c.getD 3 0)⟩
     -- A small multiple of a point stays outside the subgroup, and gives equal abscissae.
-    let pa := Point2.mulBits 8 (m + 1) (point a)
+    let pa := Point2.mulNat (m + 1) (point a)
     let negative : Point2 := match pa with
       | .affine x y => .affine x (Fp2.neg y)
       | .infinity => .infinity
@@ -110,14 +107,11 @@ def twist (oracle : Oracle) (special : Specials) : Property IO := propertyM do
     classify "Q is at infinity" (pb == .infinity)
     classify "P + Q with two other points" (same == 0 && a != b)
     classify "the scalar is r, and the multiple is not the point at infinity" (k == r)
-    classify "the scalar does not fit the fuel" (k ≥ 2 ^ fuel)
-    classify "no fuel" (fuel == 0)
     render2 (pa + pb) === (← oracle.ask ["bng2add", render2 pa, render2 pb])
-    render2 (Point2.mulBits fuel k pa) === (← oracle.ask ["bng2mul", toString (k % 2 ^ fuel),
-      render2 pa])
+    render2 (Point2.mulNat k pa) === (← oracle.ask ["bng2mul", toString k, render2 pa])
     ensure ((pa + pb).isOnCurve) "the sum left the twist"
     -- The order of the point does not divide `r`: it is outside `G_2`.
-    ensure (Point2.mulBits 256 r pa != .infinity) "a point of the oracle is in the subgroup"
+    ensure (Point2.mulNat r pa != Point2.infinity) "a point of the oracle is in the subgroup"
 
 /-- The pairing is py_ecc's, coefficient by coefficient. -/
 def pairingValue (oracle : Oracle) : Property IO := propertyM do

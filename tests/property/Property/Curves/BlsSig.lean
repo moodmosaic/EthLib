@@ -20,7 +20,7 @@ def secret (k : Nat) : Option SecretKey :=
 
 def pkOf (k : Nat) : ByteArray :=
   match secret k with
-  | some sk => ⟨(skToPk sk).toArray⟩
+  | some sk => ⟨(skToPk sk).bytes.toArray⟩
   | none => ByteArray.empty
 
 def sigOf (k : Nat) (msg : ByteArray) : ByteArray :=
@@ -47,7 +47,7 @@ def secretKeys (oracle : Oracle) : Property IO := propertyM do
     match SecretKey.fromBytes bytes with
     | .ok sk =>
       ensure (len == 32 && 0 < k && k < r) "a key outside [1, r - 1] is accepted"
-      hexVec (skToPk sk) === (← oracle.ask ["sktopk", toString k])
+      hexVec (skToPk sk).bytes === (← oracle.ask ["sktopk", toString k])
     | .error _ => ensure (!(len == 32 && 0 < k && k < r)) "a valid key is refused"
 
 /-- Signing is `SK * H(message)`, as py_ecc and milagro sign. -/
@@ -116,7 +116,7 @@ def verifies (oracle : Oracle) : Property IO := propertyM do
   let sig ← forAllWith hex (genBadSig (sigOf k msg))
   let msg' ← forAllWith hex (Gen.frequency [(5, pure msg), (1, genBytes (.linear 0 40))])
   pure do
-    let got := verify (vec 48 pk) msg' (vec 96 sig)
+    let got := verify ⟨vec 48 pk⟩ msg' (vec 96 sig)
     classify "accepted" got
     if !got then label s!"refused: {coreRefusal pk sig}"
     classify "refused with a key and a signature that are valid points" (!got &&
@@ -127,9 +127,9 @@ def verifies (oracle : Oracle) : Property IO := propertyM do
       | some sk => (popProve sk).toOption.map (fun (v : BLSSignature) => ByteArray.mk v.toArray)
       | none => none
     let proof := if sig.size == 96 && sig != sigOf k msg then sig else proof.getD sig
-    classify "proof of possession: accepted" (popVerify (vec 48 pk) (vec 96 proof))
-    classify "proof of possession: refused" (!popVerify (vec 48 pk) (vec 96 proof))
-    (if popVerify (vec 48 pk) (vec 96 proof) then "1" else "0") ===
+    classify "proof of possession: accepted" (popVerify ⟨vec 48 pk⟩ (vec 96 proof))
+    classify "proof of possession: refused" (!popVerify ⟨vec 48 pk⟩ (vec 96 proof))
+    (if popVerify ⟨vec 48 pk⟩ (vec 96 proof) then "1" else "0") ===
       (← oracle.ask ["popverify", hex pk, hex proof])
 
 /-- Aggregation sums the signatures as py_ecc does, without a subgroup check.
@@ -215,7 +215,8 @@ def aggregateVerifies (oracle : Oracle) : Property IO := propertyM do
     (if got then "1" else "0") === (← oracle.ask
       ["aggverify", listWord (pks.map hex), listWord (msgs.map hex), hex sig])
     if !badKey && drop == 0 then
-      (if aggregateVerify (pks.map (vec 48)).toArray msgs.toArray (vec 96 sig) then "1" else "0")
+      let keys : Array Bls.BLSPubkey := (pks.map fun pk => ⟨vec 48 pk⟩).toArray
+      (if aggregateVerify keys msgs.toArray (vec 96 sig) then "1" else "0")
         === (if got then "1" else "0")
 
 /-- The fast aggregate verification is that of the draft and of the consensus specification.
@@ -230,7 +231,7 @@ def fastAggregateVerifies (oracle : Oracle) : Property IO := propertyM do
     ((signers.keys.map pkOf).mapM fun pk =>
       Gen.frequency [(12, pure pk), (1, genBadKey pk)])
   pure do
-    let pks := (keys.map (vec 48)).toArray
+    let pks : Array BLSPubkey := (keys.map fun key => ⟨vec 48 key⟩).toArray
     let words := [listWord (keys.map hex), hex msg, hex sig]
     let got := fastAggregateVerify pks msg (vec 96 sig)
     let eth := ethFastAggregateVerify pks msg (vec 96 sig)
@@ -241,7 +242,7 @@ def fastAggregateVerifies (oracle : Oracle) : Property IO := propertyM do
     classify "refused: a key fails validation" (!keys.isEmpty &&
       (ethAggregatePubkeys pks).toOption.isNone)
     classify "refused: the keys sum to the point at infinity" (!keys.isEmpty &&
-      (ethAggregatePubkeys pks).toOption == some G1.infinityBytes)
+      (ethAggregatePubkeys pks).toOption == some ⟨G1.infinityBytes⟩)
     classify "refused: the signature changed" (!got && !keys.isEmpty && sig != good)
     classify "one key" (keys.length == 1)
     (if fastAggregateVerify pks msg (vec 96 sig) then "1" else "0") ===
@@ -249,7 +250,7 @@ def fastAggregateVerifies (oracle : Oracle) : Property IO := propertyM do
     (if ethFastAggregateVerify pks msg (vec 96 sig) then "1" else "0") ===
       (← oracle.ask ("ethfastaggverify" :: words))
     let sum := match ethAggregatePubkeys pks with
-      | .ok pk => hexVec pk
+      | .ok pk => hexVec pk.bytes
       | .error _ => "error"
     sum === (← oracle.ask ["ethaggpk", listWord (keys.map hex)])
 
