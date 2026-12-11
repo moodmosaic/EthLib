@@ -210,10 +210,6 @@ def describeTx (fork : Fork) (chain : Nat) (bytes : ByteArray) : String :=
   match decodeTransaction fork bytes with
   | .error _ => "error"
   | .ok tx =>
-    -- The reference types the nonce of a set code transaction on 64 bits, so it reads none above.
-    --
-    -- EthLib reads it and then refuses it by EIP-2681: the same verdict, at a later step.
-    if tx.type = 4 ∧ tx.nonce.toNat ≥ 2 ^ 64 then "error" else
     let hash := orError (hexV <$> transactionHash tx)
     let sender := checkChainId fork (UInt64.ofNat chain) tx *> recoverSender fork tx
     let who := sender.toOption.getD (Vector.replicate 20 0)
@@ -316,7 +312,7 @@ instance : Repr BodyCase where
 
 /-- An item of a block body: a list, the bytes of a typed transaction, or the bytes of a list. -/
 def genBodyCase (forks : List (Fork × String)) : Gen BodyCase := do
-  -- One case in four is from Glamsterdam on, where the bytes of a list are read.
+  -- One case in four is from Glamsterdam on, where the reference reads the bytes of a list.
   let late := forks.filter fun fork => fork.1 ≥ .glamsterdam
   let c ← Gen.frequency [(3, genTxCase forks),
     (1, genTxCase (if late.isEmpty then forks else late))]
@@ -333,9 +329,13 @@ def genBodyCase (forks : List (Fork × String)) : Gen BodyCase := do
 
 A list is a legacy transaction, and a byte string a typed one: its type, then its payload.
 
-From Glamsterdam the reference also reads a byte string that holds a list, and so does EthLib.
+EthLib refuses a byte string that holds a list at every fork, by EIP-2718.
 
-Before it, both refuse that form. -/
+Before Glamsterdam the reference refuses that form too.
+
+From Glamsterdam the reference reads it, so there EthLib is held to its refusal alone.
+
+That disagreement is the property of the group of findings. -/
 def bodyTransaction (oracles : Oracles) : Property IO := propertyM do
   let c ← forAll (genBodyCase oracles.forks)
   pure do
@@ -353,13 +353,12 @@ def bodyTransaction (oracles : Oracles) : Property IO := propertyM do
     coverMin 1 "the bytes of a list that start with 0xff" (first = 0xff)
     let got := match decodeBodyTransaction c.fork.1 c.item with
       | .error _ => "error"
-      | .ok tx =>
-        if tx.type = 4 ∧ tx.nonce.toNat ≥ 2 ^ 64 then "error"
-        else s!"ok {orError (hexV <$> transactionHash tx)}"
+      | .ok tx => s!"ok {orError (hexV <$> transactionHash tx)}"
     label (match decodeBodyTransaction c.fork.1 c.item with
       | .ok tx => s!"verdict: a transaction of type {tx.type}"
       | .error error => s!"verdict: no transaction, {errorName error}")
-    got === (← (oracles.at c.fork).ask ["txbody", c.fork.2, hex (enc c.item)])
+    if 0xc0 ≤ first ∧ c.fork.1 ≥ .glamsterdam then got === "error"
+    else got === (← (oracles.at c.fork).ask ["txbody", c.fork.2, hex (enc c.item)])
     -- The item that EthLib writes for the transaction reads back as the same transaction.
     if let .ok tx := decodeBodyTransaction c.fork.1 c.item then
       match bodyItem tx with
@@ -369,6 +368,25 @@ def bodyTransaction (oracles : Oracles) : Property IO := propertyM do
           === some (orError (hexV <$> transactionHash tx))
         -- A list and the bytes of a typed transaction are the forms that EthLib writes.
         if first < 0xc0 then hex (enc item) === hex (enc c.item)
+
+/-- From Glamsterdam, a byte string that holds a legacy transaction is read as in the reference.
+
+FAILS: execution-specs reads that form from its Amsterdam fork, and EthLib refuses it at every fork.
+
+No EIP gives a block that form, and EthLib follows EIP-2718.
+
+See the findings. -/
+def bodyLegacyBytes (oracles : Oracles) : Property IO := propertyM do
+  let late := oracles.forks.filter fun fork => fork.1 ≥ .glamsterdam
+  let c ← forAll (Gen.filter (fun c => match c.item with
+    | .bytes bytes => 0xc0 ≤ bytes.data.getD 0 0
+    | .list _ => false) (genBodyCase late))
+  pure do
+    labelFork c.fork.1
+    let got := match decodeBodyTransaction c.fork.1 c.item with
+      | .error _ => "error"
+      | .ok tx => s!"ok {orError (hexV <$> transactionHash tx)}"
+    got === (← (oracles.at c.fork).ask ["txbody", c.fork.2, hex (enc c.item)])
 
 end ExecutionProperty
 
@@ -448,7 +466,7 @@ def signedTransaction (oracle : Oracle) : Property IO := propertyM do
   let key ← forAll genKey
   let fields ← forAllWith (fun item => hex (enc item)) (genUnsigned type chain)
   pure do
-    let answer ← oracle.ask ["signed", toString type, hex (bytesOf (natToBytes 32 key)),
+    let answer ← oracle.ask ["signed", toString type, hex (bytesOf (ByteOrder.toBE 32 key).toList),
       hex (enc fields)]
     let [raw, hash, sender, signing, authorities] := answer.splitOn " "
       | failWith s!"the oracle answered {answer}"
@@ -499,7 +517,8 @@ def authorityOf (oracle : Oracle) : Property IO := propertyM do
   let loose ← forAllWith (fun item => hex (enc item)) (genAuthorization chain)
   let pick ← forAll (Gen.nat (.constant 0 5))
   pure do
-    let answer ← oracle.ask ["signed", "4", hex (bytesOf (natToBytes 32 key)), hex (enc fields)]
+    let answer ← oracle.ask ["signed", "4", hex (bytesOf (ByteOrder.toBE 32 key).toList),
+      hex (enc fields)]
     let signed : List Authorization := match (answer.splitOn " ").head? >>= unhex? with
       | some bytes => ((decodeTransaction .pectra bytes).map (·.authorizations)).toOption.getD []
       | none => []
@@ -642,7 +661,7 @@ def signedValid (oracles : Oracles) : Property IO := propertyM do
   let c ← forAll (genSignCase oracles.forks)
   pure do
     let answer ← oracles.main.ask ["signed", toString c.type,
-      hex (bytesOf (natToBytes 32 c.key)), hex (enc c.fields)]
+      hex (bytesOf (ByteOrder.toBE 32 c.key).toList), hex (enc c.fields)]
     classify "eth-account does not sign the fields" (answer.startsWith "error")
     let [raw, _, sender, _, _] := answer.splitOn " "
       | if answer.startsWith "error" then pure () else failWith s!"the oracle answered {answer}"
@@ -699,8 +718,8 @@ def staticRules : Property IO := propertyM do
     let word (n : Nat) : U256 := .ofNat 256 n
     let to : Address := Vector.replicate 20 9
     let enough := 2 ^ 24
-    let hashes : List Bytes32 := (List.range blobs).map fun i =>
-      (Vector.replicate 32 (7 : UInt8)).set! 0 (if i = spot % max 1 blobs then version else 1)
+    let hashes : List Cryptography.Kzg.VersionedHash := (List.range blobs).map fun i =>
+      ⟨(Vector.replicate 32 (7 : UInt8)).set! 0 (if i = spot % max 1 blobs then version else 1)⟩
     let tx : Transaction := match kind with
       | 0 => .legacy ⟨0, 1, word enough, none, 0, bytesOf (List.replicate size 0), 27, 1, 1⟩
       | 1 => .legacy ⟨0, 1, word gas, some to, 0, .empty, 27, 1, 1⟩
@@ -738,7 +757,7 @@ def staticRules : Property IO := propertyM do
     coverMin 1 "a nonce of 2^64 - 2, from London" (kind = 4 && f ≥ .london && nonce = 2 ^ 64 - 2)
     coverMin 2 "a nonce of 2^64 - 1, from London" (kind = 4 && f ≥ .london && nonce = 2 ^ 64 - 1)
     coverMin 2 "a priority fee above the maximum fee" (kind = 4 && f ≥ .london && fee < tip)
-    coverMin 3 "a type that the fork does not have yet" (2 ≤ kind && tx.fork > f)
+    coverMin 3 "a type that the fork does not have yet" (2 ≤ kind && tx.typeAddedAt > f)
     result.isOk === expected
 
 open EthLib.Execution.State in
@@ -788,8 +807,8 @@ def senderRules : Property IO := propertyM do
       | 2 => .feeMarket ⟨1, word nonce, word tip, word fee, word gas, some to, word value, .empty,
         [], 0, 1, 1⟩
       | 3 => .blob ⟨1, word nonce, word tip, word fee, word gas, to, word value, .empty, [],
-        word blobFee, List.replicate blobs (Vector.replicate 32 1), 0, 1, 1⟩
-      | _ => .setCode ⟨1, word nonce, word tip, word fee, word gas, to, word value, .empty, [],
+        word blobFee, List.replicate blobs ⟨Vector.replicate 32 1⟩, 0, 1, 1⟩
+      | _ => .setCode ⟨1, .ofNat nonce, word tip, word fee, word gas, to, word value, .empty, [],
         [⟨0, to, 0, 0, 1, 1⟩], 0, 1, 1⟩
     let sender : Address := Vector.replicate 20 1
     let empty : TransactionState := .ofBlock ⟨⟨∅, ∅, ∅⟩, ∅, ∅, ∅, ∅⟩
