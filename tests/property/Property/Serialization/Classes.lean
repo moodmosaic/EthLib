@@ -311,7 +311,7 @@ def labelValue (shape : Ssz.Desc) (value : Ssz.Value) : TestT m Unit := do
   classifyAny "root" treeUniverse (treeClasses shape value)
   classifyAny "holds" valueUniverse (valueClasses shape value)
   classifyOne "bytes" bytesClasses
-    (bytesClass ((Ssz.serialize shape value).toOption.getD #[]).size)
+    (bytesClass ((Ssz.serialize shape value).toOption.getD .empty).size)
 
 /-- The reasons for which the decoder refuses bytes.
 
