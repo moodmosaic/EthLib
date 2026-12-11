@@ -28,7 +28,6 @@
 import atexit
 import collections
 import dataclasses
-import hashlib
 import importlib
 import inspect
 import os
@@ -39,11 +38,20 @@ from eth_consensus_specs.test.helpers.attestations import get_valid_attestation
 from eth_consensus_specs.test.helpers.block import build_empty_block
 from eth_consensus_specs.test.helpers.execution_payload import (
     build_signed_execution_payload_envelope,
+    commit_bid_to_execution_payload,
 )
 from eth_consensus_specs.test.helpers.genesis import create_genesis_state
+from eth_consensus_specs.test.helpers.specs import spec_targets
 from eth_consensus_specs.utils import bls
 
 ETH = 10**9
+
+# The test helpers of the pyspec give every module an engine that checks the block hash.
+# The engine of a driver takes every payload, so each module gets its own engine back.
+for targets in spec_targets.values():
+    for module in targets.values():
+        if hasattr(module, "NoopExecutionEngine"):
+            module.EXECUTION_ENGINE = module.NoopExecutionEngine()
 
 # What the runs reached, printed at exit when FC_STATS is set: look before you trust.
 STATS = collections.Counter()
@@ -66,10 +74,16 @@ class Entry:
 
 
 class ForkChoice:
-    def __init__(self, fork, count, variant, loose):
+    def __init__(self, fork, count, variant, finding):
         bls.bls_active = False
+        # A run keeps the inputs of one finding of `findings/forkchoice.md`, or of none.
+        self.finding = finding
         # A loose run keeps the votes whose committee index is out of range.
-        self.loose = loose
+        self.loose = finding == 1
+        # The state of a block at the start of an epoch, for `other_committees`.
+        self.at_epoch = {}
+        # Why the last gossip check rejected.
+        self.reason = ""
         self.spec = importlib.import_module(f"eth_consensus_specs.{fork}.minimal")
         spec = self.spec
         # Every fork up to this one is active from genesis, as in the driver.
@@ -147,13 +161,15 @@ class ForkChoice:
             args["block_payload_statuses"] = {}
         if "subnet_id" in names:
             args["subnet_id"] = subnet
+        self.reason = ""
         try:
             validate(self.seen, self.store, message, **args)
             verdict = "accept"
         except spec.GossipIgnore:
             verdict = "ignore"
-        except spec.GossipReject:
+        except spec.GossipReject as error:
             verdict = "reject"
+            self.reason = str(error)
         except Exception as error:
             verdict = "error"
             if os.environ.get("FC_DEBUG"):
@@ -162,6 +178,65 @@ class ForkChoice:
         STATS[f"g{kind} {verdict}"] += 1
         shown = "-" if subnet is None else subnet
         return f"g{kind}:{tohex(message.encode_bytes())}:{shown}:{time_ms}:{verdict}"
+
+    def other_committees(self, data):
+        """Whether the head state and the state of the voted block differ on the committees."""
+        spec, store = self.spec, self.store
+        root, epoch = data.beacon_block_root, data.target.epoch
+        if root not in store.block_states or epoch != spec.compute_epoch_at_slot(data.slot):
+            return False
+        try:
+            head = store.block_states[spec.get_head(store).root]
+            key = (bytes(root), int(epoch))
+            if key not in self.at_epoch:
+                own = store.block_states[root].copy()
+                start = spec.compute_start_slot_at_epoch(epoch)
+                if own.slot < start:
+                    spec.process_slots(own, start)
+                self.at_epoch[key] = own
+            own = self.at_epoch[key]
+            count = spec.get_committee_count_per_slot(head, epoch)
+            if count != spec.get_committee_count_per_slot(own, epoch):
+                return True
+            return any(
+                spec.get_beacon_committee(head, data.slot, index)
+                != spec.get_beacon_committee(own, data.slot, index)
+                for index in range(count)
+            )
+        except Exception:
+            return False
+
+    def clock_ignores(self, slot):
+        """Whether the clock of gossip makes the pyspec ignore a vote of a slot."""
+        spec, store = self.spec, self.store
+        time_ms = int(store.time_ms) + self.ahead
+        if not hasattr(spec, "is_current_or_previous_epoch"):
+            reach = spec.config.ATTESTATION_PROPAGATION_SLOT_RANGE
+            return not spec.is_within_slot_range(store, slot, reach, time_ms)
+        epoch = spec.compute_epoch_at_slot(slot)
+        recent = spec.is_current_or_previous_epoch(store, epoch, time_ms)
+        return spec.is_future_slot(store, slot, time_ms) or not recent
+
+    def vote_gossip(self, kind, message, data, subnet, validate):
+        """The gossip check of a vote, unless EthLib judges the vote by another rule.
+
+        The pyspec reads the committees in the state of the head, and before it reads the clock.
+        EthLib reads them in the state of the voted block at the target epoch, after the clock.
+        Only a run for finding 4 keeps the votes on which the two rules differ.
+        With `FC_KEEP=committees` such a run keeps only those whose committees differ.
+        """
+        keep = self.finding == 4
+        if not keep and self.other_committees(data):
+            STATS["a vote left out of gossip: other committees"] += 1
+            return []
+        step = self.gossip(kind, message, subnet, validate)
+        early = self.reason in ("committee index out of range", "attestation is for wrong subnet")
+        if os.environ.get("FC_KEEP") == "committees":
+            keep = False
+        if not keep and early and self.clock_ignores(data.slot):
+            STATS["a vote left out of gossip: the clock"] += 1
+            return []
+        return [step]
 
     def tick(self, time_ms):
         spec = self.spec
@@ -213,14 +288,8 @@ class ForkChoice:
                 message = attestation.copy()
                 bits = [v == attester for v in committee]
                 message.aggregation_bits = type(message.aggregation_bits)(data=bits)
-            steps.append(
-                self.gossip(
-                    "a",
-                    message,
-                    subnet + (variant == 4),
-                    spec.validate_beacon_attestation_gossip,
-                )
-            )
+            check = spec.validate_beacon_attestation_gossip
+            steps += self.vote_gossip("a", message, data, subnet + (variant == 4), check)
         aggregator = committee[mask % len(committee)] if variant != 3 else mask % self.count
         proof = spec.AggregateAndProof(
             aggregator_index=aggregator,
@@ -229,10 +298,10 @@ class ForkChoice:
         )
         signed = spec.SignedAggregateAndProof(message=proof)
         check = spec.validate_beacon_aggregate_and_proof_gossip
-        steps.append(self.gossip("g", signed, None, check))
+        steps += self.vote_gossip("g", signed, data, None, check)
         if variant == 2:
             # The same aggregate again: its bits are covered now, if it was valid.
-            steps.append(self.gossip("g", signed, None, check))
+            steps += self.vote_gossip("g", signed, data, None, check)
         return steps
 
     def attestation(self, attestation, from_block):
@@ -307,8 +376,6 @@ class ForkChoice:
             if self.gloas:
                 # A payload of its own, on the payload of the parent or without it.
                 bid = block.body.signed_execution_payload_bid.message
-                seed = b"payload" + slot.to_bytes(8, "little") + bytes(block.parent_root)
-                bid.block_hash = spec.Hash32(hashlib.sha256(seed).digest())
                 parent_bid = parent.signed.message.body.signed_execution_payload_bid.message
                 revealed = parent.root in self.store.payloads
                 if variant == 4 or (variant == 0 and revealed and slot % 4 != 3):
@@ -327,6 +394,9 @@ class ForkChoice:
                         block.body.attestations.append(
                             get_valid_attestation(spec, state, vote_slot, committee)
                         )
+            if self.gloas:
+                # The bid names the hash of the header of its payload, which envelope gossip checks.
+                commit_bid_to_execution_payload(spec, state, block)
             spec.process_block(state, block)
             block.state_root = state.hash_tree_root()
         except Exception:
@@ -785,8 +855,8 @@ def answer(words):
     """One fork choice command: the steps that ran, then the view."""
     global CURRENT
     match words:
-        case ["fc_init", fork, count, variant, loose]:
-            CURRENT = ForkChoice(fork, int(count), int(variant), loose == "1")
+        case ["fc_init", fork, count, variant, finding]:
+            CURRENT = ForkChoice(fork, int(count), int(variant), int(finding))
             if os.environ.get("FC_MUTANT") and not hasattr(CURRENT.spec, "mutated"):
                 CURRENT.spec.mutated = True
                 mutate(CURRENT.spec, os.environ["FC_MUTANT"])
