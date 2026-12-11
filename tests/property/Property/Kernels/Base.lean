@@ -1,5 +1,6 @@
 import Property.Kernels.Common
 import EthLib.Base
+import EthLib.Networking.Snappy.Block
 
 /-!
 # The base layer, definition by definition
@@ -32,36 +33,31 @@ def genFor (len : Nat) : Gen Nat :=
 
 /-- Big-endian bytes of a number at any width keep the number modulo `256 ^ len`.
 
-`natToBytes` says so: a number that does not fit loses its higher bytes. -/
+The writer says so: a number that does not fit loses its higher bytes. -/
 def bigEndian : Property IO := pureIO do
   let len ← forAll (Gen.nat (.linear 0 40))
   let n ← forAll (genFor len)
-  let bytes := natToBytes len n
+  let bytes := (ByteOrder.toBE len n).toList
   classify "the number fits" (n < 256 ^ len)
   classify "the number does not fit" (n ≥ 256 ^ len)
   classify "the width is zero" (len == 0)
   bytes.length === len
-  bytesToNat bytes === n % 256 ^ len
+  ByteOrder.ofBE bytes === n % 256 ^ len
   bytes === (List.range len).map fun i => UInt8.ofNat (n / 256 ^ (len - 1 - i) % 256)
-  (natToBytes4 n).toList === natToBytes 4 n
-  bytesToNat (natToBytes4 n).toList === n % 2 ^ 32
   -- The reader is Horner's rule on any list, also one with leading zeros.
   let zeros ← forAll (Gen.nat (.linear 0 4))
-  bytesToNat (List.replicate zeros 0 ++ bytes) === n % 256 ^ len
+  ByteOrder.ofBE (List.replicate zeros 0 ++ bytes) === n % 256 ^ len
 
-/-- Little-endian bytes of a number at any width keep the number modulo `256 ^ k`.
-
-At most eight bytes read as a 64-bit word, at every width from 0 to 8. -/
+/-- Little-endian bytes of a number at any width keep the number modulo `256 ^ k`. -/
 def littleEndian : Property IO := pureIO do
   let k ← forAll (Gen.frequency [(2, Gen.nat (.constant 0 8)), (1, Gen.nat (.linear 0 40))])
   let n ← forAll (genFor k)
-  let bytes := uintToBytes k n
+  let bytes := ByteOrder.toLE k n
   classify "the number fits" (n < 256 ^ k)
   classify "the number does not fit" (n ≥ 256 ^ k)
   label (if k ≤ 8 then s!"width {k}" else "width above 8")
   bytes.toList === (List.range k).map fun i => UInt8.ofNat (n / 256 ^ i % 256)
-  bytesToUint bytes === n % 256 ^ k
-  if h : k ≤ 8 then (bytesToUint64 bytes h).toNat === n % 256 ^ k
+  ByteOrder.ofLE bytes === n % 256 ^ k
 
 /-- The 32-bit word helpers are their arithmetic, at every shift and every byte index. -/
 def words32 : Property IO := pureIO do
@@ -124,7 +120,7 @@ def byteStrings : Property IO := pureIO do
   (exactBytes? n a).map (·.toList) === (if a.size = n then some a.toList else none)
   if h : a.size = n then
     let v : Vector UInt8 n := ⟨a.data, h⟩
-    (packBytes v).toList === a.toList
+    (bytesOfVector v).toList === a.toList
     if h2 : b.size = n then
       (xorBytes v ⟨b.data, h2⟩).toList === (a.toList.zip b.toList).map fun (x, y) => x ^^^ y
   -- A read at an offset, and a byte past the end.
@@ -133,7 +129,7 @@ def byteStrings : Property IO := pureIO do
   classify "the read reaches the end" (offset + count == a.size)
   if h : offset + count ≤ a.size then
     (readBytes a offset count h).toList === (a.toList.drop offset).take count
-  byteAt a offset === (a.toList[offset]?.getD 0)
+  byteAtOrZero a offset === (a.toList[offset]?.getD 0)
 
 /-- Hexadecimal: digits of bytes, a number padded to a width, and the value of every digit. -/
 def hexadecimal : Property IO := pureIO do
@@ -174,9 +170,9 @@ def lengths : Property IO := pureIO do
   classify "the bound is the length" (n == l.length)
   classify "the bound is below the length" (n < l.length)
   classify "the bound is above the length" (n > l.length)
-  Length.hasAtLeast n l === decide (n ≤ l.length)
-  (@decide (n ≤ l.length) (Length.decideLeLength n l)) === decide (n ≤ l.length)
-  (@decide (l.length < n) (Length.decideLengthLt l n)) === decide (l.length < n)
+  Networking.Snappy.hasAtLeast n l === decide (n ≤ l.length)
+  (@decide (n ≤ l.length) (Networking.Snappy.decideLeLength n l)) === decide (n ≤ l.length)
+  (@decide (l.length < n) (Networking.Snappy.decideLengthLt l n)) === decide (l.length < n)
 
 /-- Checked conversions and the remaining 64-bit helpers, at the edges of the word. -/
 def uint64 : Property IO := pureIO do
