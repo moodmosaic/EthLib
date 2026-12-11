@@ -1,9 +1,7 @@
 import Property.Curves.BlsSig
 import Property.Curves.Kzg
 import Property.Curves.KzgPoly
-import EthLib.Cryptography.Xmss
 import EthLib.Cryptography.Secp256k1
-import EthLib.Cryptography.Sphincs
 
 /-!
 # Every parameter: the tags, the branches and the indices that the first round left out
@@ -16,7 +14,6 @@ A general function is tested at every value of its parameters, not only at those
 - A child key is derived from any parent key, also one with leading zero bytes.
 - A cell proof is verified at every one of the 128 cell indices.
 - The evaluation form, the FFT and the FFT in `G1` take a domain of any size.
-- The addresses of leanXMSS and leanSPHINCS are encoded at the edges of every field.
 -/
 
 open Hedgehog Support EthLib EthLib.Cryptography
@@ -47,6 +44,8 @@ def tags (oracle : Oracle) : Property IO := propertyM do
 
 A signature verifies under its own tag, key and message, and under no other tag.
 
+Under an empty tag there is no signature, as RFC 9380 section 3.1 asks, and none verifies.
+
 A signature of a key as a message is no proof of possession, and a proof is no signature. -/
 def coreAnyTag (oracle : Oracle) : Property IO := propertyM do
   let k ← forAll (Gen.frequency [(1, Gen.element [1, r - 1]), (4, genScalar r)])
@@ -55,14 +54,19 @@ def coreAnyTag (oracle : Oracle) : Property IO := propertyM do
   let change ← forAll (Gen.element [0, 0, 1, 1, 2, 3])
   classify "the tag of the message scheme of Ethereum" (dst == DST)
   classify "the tag of another scheme of the draft" (suiteTags.contains dst && dst != DST)
-  classify "no tag" (dst.size == 0)
+  classify "no tag, so no signature" (dst.size == 0)
   classify "a tag of 255 bytes, the longest kept" (dst.size == 255)
   classify "a tag above 255 bytes, hashed first" (dst.size > 255)
   pure do
     let some sk := secret k | failWith "no key"
-    let .ok made := coreSign sk msg dst | failWith "no signature"
+    let signed := coreSign sk msg dst
+    let shown := match signed with
+      | .ok made => hex ⟨made.toArray⟩
+      | .error _ => "error"
+    shown === (← oracle.ask ["coresign", toString k, hex msg, hex dst])
+    let .ok made := signed | ensure (dst.size == 0) "no signature under a tag"
+    ensure (dst.size != 0) "a signature under no tag"
     let sig : ByteArray := ⟨made.toArray⟩
-    hex sig === (← oracle.ask ["coresign", toString k, hex msg, hex dst])
     let pk := pkOf k
     let (pk', msg', dst') := match change with
       | 1 => (pk, msg, other)
@@ -100,7 +104,7 @@ def separation : Property IO := propertyM do
   pure do
     let some sk := secret k | failWith "no key"
     let pk := skToPk sk
-    let key : ByteArray := ⟨pk.toArray⟩
+    let key : ByteArray := ⟨pk.bytes.toArray⟩
     let .ok proof := popProve sk | failWith "no proof"
     let .ok signature := sign sk key | failWith "no signature"
     ensure (popVerify pk proof) "an honest proof is refused"
@@ -115,6 +119,8 @@ def separation : Property IO := propertyM do
 
 The suite asks for two; the function takes a count, and refuses one that needs over 255 blocks.
 
+It refuses an empty tag, as RFC 9380 section 3.1 asks.
+
 Each coefficient is 64 bytes read as a number mod `p`, as RFC 9380 section 5.2 says. -/
 def fieldElements : Property IO := pureIO do
   let (msg, dst) ← forAllWith (fun (m, d) => s!"{hex m} {hex d}")
@@ -122,13 +128,16 @@ def fieldElements : Property IO := pureIO do
   let count ← forAll (Gen.frequency [(4, Gen.nat (.constant 0 5)), (2, Gen.element [63, 64, 65])])
   label s!"{if count ≤ 5 then toString count else "63 to 65"} elements"
   classify "refused: more than 255 blocks" (count ≥ 64)
+  classify "refused: no tag" (dst.size == 0)
   match HashToCurve.hashToFieldFp2 (F := Fp) msg dst count,
       HashToCurve.expandMessageXmd msg dst (count * 128) with
   | .ok us, .ok uniform =>
+    ensure (dst.size != 0) "elements under no tag"
     us.toList.map (fun u => (u.c0.val, u.c1.val)) === (List.range count).map fun i =>
       (beNat (uniform.extract (128 * i) (128 * i + 64)) % p,
         beNat (uniform.extract (128 * i + 64) (128 * i + 128)) % p)
-  | .error _, .error _ => ensure (count * 128 > 8160) "a count that fits is refused"
+  | .error _, .error _ =>
+    ensure (count * 128 > 8160 || dst.size == 0) "a count that fits is refused under a tag"
   | _, _ => failWith "the elements and their bytes disagree on the count"
 
 /-! ## The sign of a coordinate -/
@@ -156,12 +165,12 @@ def signs : Property IO := pureIO do
   Fp.signBit (Fp.ofNat a) === decide (2 * a > p)
   Fp2.signBit ⟨Fp.ofNat a, Fp.ofNat b⟩ === (if b != 0 then decide (2 * b > p)
     else decide (2 * a > p))
-  HashToCurve.sgn0Fp (Fp.ofNat a) === (a % 2 == 1)
-  HashToCurve.sgn0Fp2 (F := Fp) ⟨Fp.ofNat a, Fp.ofNat b⟩ === (a % 2 == 1 || (a == 0 && b % 2 == 1))
+  BaseField.sgn0 (Fp.ofNat a) === (a % 2 == 1)
+  Fp2.sgn0 (F := Fp) ⟨Fp.ofNat a, Fp.ofNat b⟩ === (a % 2 == 1 || (a == 0 && b % 2 == 1))
 
 /-! ## Powers in any modulus -/
 
-/-- `Fin.powBits` is the power mod any modulus, of the low `fuel` bits of the exponent.
+/-- `Base.powBits` on `Fin` is the power mod any modulus, of the low `fuel` bits of the exponent.
 
 The two fields of secp256k1 call it with 256 bits; the function takes any modulus and any fuel. -/
 def powers : Property IO := pureIO do
@@ -180,7 +189,7 @@ def powers : Property IO := pureIO do
   classify "the base is zero mod the modulus" (a % m == 0)
   if h : m = 0 then discard else
     have : NeZero m := ⟨h⟩
-    (Secp256k1.Fin.powBits fuel (Fin.ofNat m a) e).val === modPow m a (e % 2 ^ fuel)
+    (Base.powBits fuel (Fin.ofNat m a) e).val === modPow m a (e % 2 ^ fuel)
 
 /-! ## The cofactor of `G2` -/
 
@@ -197,7 +206,7 @@ def cofactor (oracle : Oracle) : Property IO := propertyM do
     classify "a point of the subgroup" (G2.inSubgroup pt && !pt.isInfinity)
     classify "the point at infinity" pt.isInfinity
     render2 cleared === (← oracle.ask ["heffg2", render2 pt])
-    render2 (G2.mulNat pt HashToCurve.H_EFF_G2) === render2 cleared
+    render2 (G1.mulNat pt HashToCurve.H_EFF_G2) === render2 cleared
     ensure (G2.inSubgroup cleared) "the cleared point is outside the subgroup"
 
 /-! ## A child key of any parent -/
@@ -234,8 +243,10 @@ def everyCell (setup : TrustedSetup) (oracle : Oracle) : Property IO := property
   let spec ← forAll (KzgTest.genBlob false)
   let moved ← forAll (Gen.nat (.constant 0 127))
   pure do
-    let .ok commitment := blobToKzgCommitment setup spec.blob | failWith "no commitment"
-    let .ok (cells, proofs) := computeCellsAndKzgProofs setup spec.blob | failWith "no cells"
+    let .ok made := blobToKzgCommitment setup spec.blob | failWith "no commitment"
+    let commitment := made.bytes
+    let .ok (cells, made) := computeCellsAndKzgProofs setup spec.blob | failWith "no cells"
+    let proofs := made.map (·.bytes)
     cells.size === 128
     proofs.size === 128
     for batch in List.range 8 do
@@ -266,13 +277,13 @@ def everyCell (setup : TrustedSetup) (oracle : Oracle) : Property IO := property
       let chosen := indices.map fun i => cells[i % 128]!
       let result := recoverCellsAndKzgProofs setup indices.toArray chosen.toArray
       let got := match result with
-        | .ok (all, shown) => s!"{KzgTest.digest all} {KzgTest.digest shown}"
+        | .ok (all, shown) => s!"{KzgTest.digest all} {KzgTest.digest (shown.map (·.bytes))}"
         | .error _ => "error"
       got === (← oracle.ask ["kzgrecover", listWord (indices.map toString),
         listWord (chosen.map hexVec)])
       match result with
       | .ok (all, shown) =>
-        ensure (all == cells && shown == proofs) "recovery gives other cells"
+        ensure (all == cells && shown.map (·.bytes) == proofs) "recovery gives other cells"
         pure "recovered"
       | .error e => pure s!"error {ctorName e}"
     let first := moved % 65
@@ -368,145 +379,5 @@ def fftInG1 (oracle : Oracle) : Property IO := propertyM do
     -- Points of another length come back as they are.
     let three := (points ++ [G1.generator, G1.generator]).take 3
     ((fftG1 three.toArray (computeRootsOfUnity 3)).toList.map render1) === three.map render1
-
-/-! ## leanXMSS -/
-
-open Xmss in
-/-- A field of an address at its edges, below `2 ^ bits`. -/
-def genField (bits : Nat) : Gen Nat :=
-  Gen.frequency [(2, Gen.element [0, 1, 255, 256, 2 ^ (bits - 1) - 1, 2 ^ (bits - 1),
-    2 ^ bits - 1]), (2, Gen.nat (.constant 0 (2 ^ bits - 1)))]
-
-open Xmss in
-/-- An address of leanXMSS is its four fields in little-endian bytes, for every type and field.
-
-The layer sets bit 23 of the third field. -/
-def xmssAddresses (oracle : Oracle) : Property IO := propertyM do
-  let tau ← forAll (Gen.frequency [(2, Gen.element [0, 1, 2, 3, 5, 7, 12]),
-    (1, Gen.nat (.constant 0 31))])
-  let mu ← forAll (Gen.nat (.constant 0 7))
-  let (hi, lo) ← forAll (Gen.zip (genField 24) (genField 32))
-  let layer ← forAll (Gen.element [Layer.bottom, Layer.top])
-  classify "a type that the scheme uses" ([0, 1, 2, 3, 5, 7, 12].contains tau)
-  classify "another type" (![0, 1, 2, 3, 5, 7, 12].contains tau)
-  classify "a chain position above zero" (mu > 0)
-  classify "the third field has bit 23, the layer bit" (hi ≥ 2 ^ 23)
-  classify "the last field is 2^32 - 1" (lo == 2 ^ 32 - 1)
-  pure do
-    hexVec (encodeAddress (Fin.ofNat _ tau) (Fin.ofNat _ mu) (Fin.ofNat _ hi) (UInt32.ofNat lo))
-      === (← oracle.ask ["xmssaddress", toString tau, toString mu, toString hi, toString lo])
-    (layerHi layer (Fin.ofNat _ (hi % 2 ^ 23))).val === hi % 2 ^ 23 + 2 ^ 23 * layer.toNat
-    -- The codes of the types, as the specification assigns them.
-    ([AddressType.prf, .chain, .leaf, .node, .param, .rnd, .msg].map (·.code.val)) ===
-      [0, 1, 2, 3, 5, 7, 12]
-
-open Xmss in
-/-- The paths of a small subtree are those that climb to its top, for every leaf below it.
-
-A signer reads a path from a built tree, and a verifier climbs it: here on up to 16 leaves.
-
-The path computed sibling by sibling is the same, and the top is the model's node. -/
-def xmssPaths (oracle : Oracle) : Property IO := propertyM do
-  let seed ← forAllWith hex (genBytesN 32)
-  let (layer, level) ← forAll (Gen.zip (Gen.element [Layer.bottom, Layer.top])
-    (Gen.nat (.constant 0 4)))
-  let j ← forAll (Gen.frequency [(2, Gen.nat (.constant 0 3)),
-    (1, pure (2 ^ (16 - level) - 1))])
-  label s!"level {level}"
-  classify "the top layer" (layer == .top)
-  classify "the last subtree of its level" (j == 2 ^ (16 - level) - 1)
-  pure do
-    let s := (schemeSeed hashId (vec32 (beNat seed))).run
-    let prf := seedPrf hashId s
-    let pp := (publicParamOf prf).run
-    let built := (build hashId pp prf layer level j).run
-    hexVec built.value === ((← oracle.ask ["xmsskey", hex seed, toString layer.toNat,
-      toString level, toString j]).splitOn " ").getD 1 ""
-    for e in (List.range (2 ^ level)).map (j * 2 ^ level + ·) do
-      let leaf := (leaves hashId pp prf layer e).run
-      let path := built.path level e
-      let walked := (Merkle.path (nodeHash hashId pp layer) (leaves hashId pp prf layer) level
-        e).run
-      ensure (path == walked) s!"the two paths of leaf {e} differ"
-      let top := (Merkle.climb (nodeHash hashId pp layer) ⟨0, e⟩ leaf path.toList).run
-      ensure (top == built.value) s!"the path of leaf {e} does not climb to the top"
-
-/-! ## leanSPHINCS -/
-
-open Sphincs in
-/-- A digest of leanSPHINCS near a codeword: 64 digits that sum to about 128. -/
-def genSphincsDigest : Gen (Vector UInt8 16) := do
-  let digits ← Gen.list (.singleton 64) (Gen.nat (.constant 0 3))
-  let target ← Gen.frequency [(4, pure 128), (2, pure 127), (2, pure 129), (1, pure digits.sum),
-    (1, Gen.element [0, 192])]
-  let fix (ds : List Nat) : List Nat := Id.run do
-    let mut ds := ds.toArray
-    for _ in [0:200] do
-      let sum := ds.foldl (· + ·) 0
-      if sum < target then
-        match ds.findIdx? (· < 3) with
-        | some i => ds := ds.set! i (ds[i]! + 1)
-        | none => pure ()
-      else if sum > target then
-        match ds.findIdx? (· > 0) with
-        | some i => ds := ds.set! i (ds[i]! - 1)
-        | none => pure ()
-    return ds.toList
-  let digits ← Gen.shuffle (fix digits)
-  pure (Vector.ofFn fun i : Fin 16 => UInt8.ofNat
-    ((List.range 4).foldl (fun acc k => acc * 4 + digits[4 * i.val + k]!) 0))
-
-open Sphincs in
-/-- A digest of leanSPHINCS is a codeword exactly when its 64 digits sum to 128.
-
-The digits are those of FIPS 205 Algorithm 4, the first of a byte in its top two bits. -/
-def sphincsCodewords (oracle : Oracle) : Property IO := propertyM do
-  let digest ← forAllWith hexVec genSphincsDigest
-  pure do
-    let got := match codeword? digest with
-      | some x => String.join (x.toList.map fun d => toString d.val)
-      | none => "none"
-    let sum := digest.toList.foldl (fun acc b =>
-      acc + b.toNat / 64 + b.toNat / 16 % 4 + b.toNat / 4 % 4 + b.toNat % 4) 0
-    classify "a codeword" (got != "none")
-    classify "refused: the sum is 127" (sum == 127)
-    classify "refused: the sum is 129" (sum == 129)
-    classify "refused: another sum" (sum != 127 && sum != 128 && sum != 129)
-    classify "every digit zero, or every digit three" (sum == 0 || sum == 192)
-    got === (← oracle.ask ["sphincscodeword", hexVec digest])
-
-open Sphincs in
-/-- An address of leanSPHINCS is its six words in big-endian bytes, for every type and layer.
-
-A word holds its value modulo `2^32`, and the tree modulo `2^64`.
-
-The key of a layer on the way from an index is the tree and the leaf of FIPS 205 section 7. -/
-def sphincsAddresses (oracle : Oracle) : Property IO := propertyM do
-  let type ← forAll (Gen.element [AdrsType.wotsHash, .wotsPk, .tree, .forsTree, .forsRoots,
-    .wotsPrf, .forsPrf, .wotsEnc])
-  let layer ← forAll (Gen.element [Layer.bottom, .middle, .top])
-  let tree ← forAll (Gen.frequency [(3, genField 64), (1, Gen.element [2 ^ 64, 2 ^ 64 + 1]),
-    (1, genField 18)])
-  let (key, word2, word3) ← forAll (Gen.zip (genField 33) (Gen.zip (genField 33) (genField 33)))
-  let index ← forAll (Gen.frequency [(3, genField 26), (1, genField 40)])
-  label s!"type {type.code.toNat}"
-  classify "the tree has more than 32 bits" (tree ≥ 2 ^ 32)
-  classify "the tree is 2^64 or more, so it is reduced" (tree ≥ 2 ^ 64)
-  classify "a word of 2^32 or more, so it is reduced" (key ≥ 2 ^ 32 || word2 ≥ 2 ^ 32 ||
-    word3 ≥ 2 ^ 32)
-  classify "an index of 2^26 or more, past the hypertree" (index ≥ 2 ^ 26)
-  pure do
-    hexVec (adrs type layer tree key word2 word3) === (← oracle.ask ["sphincsadrs",
-      toString type.code.toNat, toString layer.toNat, toString tree, toString key,
-      toString word2, toString word3])
-    let found := OtsKey.ofIndex layer index
-    s!"{found.tree} {found.leaf}" === (← oracle.ask ["sphincskey", toString layer.toNat,
-      toString index])
-    -- The addresses of a FORS instance hold the bottom key of the index.
-    let bottom := OtsKey.ofIndex .bottom index
-    hexVec (adrsFors index word2 word3) === (← oracle.ask ["sphincsadrs", "3", "0",
-      toString bottom.tree, toString bottom.leaf, toString word2, toString word3])
-    hexVec (adrsNode layer tree word2 word3) === (← oracle.ask ["sphincsadrs", "2",
-      toString layer.toNat, toString tree, "0", toString word2, toString word3])
 
 end CurvesProperty.Every

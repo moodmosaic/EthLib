@@ -121,13 +121,13 @@ def commits (setup : TrustedSetup) (oracle : Oracle) : Property IO := propertyM 
   blobClasses spec
   pure do
     let got := match blobToKzgCommitment setup spec.blob with
-      | .ok c => hexVec c
+      | .ok c => hexVec c.bytes
       | .error _ => "error"
     classify "the commitment is the point at infinity" (got == hexVec Bls.G1.infinityBytes)
     got === (← oracle.ask ["kzgcommit", blobHex spec])
     match blobToKzgCommitment setup spec.blob with
-    | .ok c => hexVec (kzgCommitmentToVersionedHash c) ===
-        (← oracle.ask ["versionedhash", hexVec c])
+    | .ok c => hexVec (kzgCommitmentToVersionedHash c).bytes ===
+        (← oracle.ask ["versionedhash", hexVec c.bytes])
     | .error _ => pure ()
 
 /-- A proof at a point and its value are c-kzg's.
@@ -139,7 +139,7 @@ def proves (setup : TrustedSetup) (oracle : Oracle) : Property IO := propertyM d
   let blob := spec.blob
   let (commitment, proof, y) := match blobToKzgCommitment setup blob,
       computeKzgProof setup blob (vec32 (z % r)) with
-    | .ok c, .ok (proof, y) => (c, proof, beNat ⟨y.toArray⟩)
+    | .ok c, .ok (proof, y) => (c.bytes, proof.bytes, beNat ⟨y.toArray⟩)
     | _, _ => (Bls.G1.infinityBytes, Bls.G1.infinityBytes, 0)
   let commitment' ← forAllWith hexVec (genBad48 commitment)
   let proof' ← forAllWith hexVec (genBad48 proof)
@@ -154,7 +154,7 @@ def proves (setup : TrustedSetup) (oracle : Oracle) : Property IO := propertyM d
   classify "proof: z is above r, refused" (z > r)
   pure do
     let got := match computeKzgProof setup blob (vec32 z) with
-      | .ok (proof, y) => s!"{hexVec proof} {hexVec y}"
+      | .ok (proof, y) => s!"{hexVec proof.bytes} {hexVec y}"
       | .error _ => "error"
     classify "proof: the point at infinity"
       ((words got).head? == some (hexVec Bls.G1.infinityBytes))
@@ -179,8 +179,10 @@ instance : Repr Triple := ⟨fun t _ => repr (t.spec, hexVec t.commitment, hexVe
 def genTriple (setup : TrustedSetup) : Gen Triple := do
   let spec ← Gen.frequency [(5, genBlob false), (1, genBlob)]
   let blob := spec.blob
-  let commitment := (blobToKzgCommitment setup blob).toOption.getD Bls.G1.infinityBytes
-  let proof := (computeBlobKzgProof setup blob commitment).toOption.getD Bls.G1.infinityBytes
+  let commitment := ((blobToKzgCommitment setup blob).toOption.map (·.bytes)).getD
+    Bls.G1.infinityBytes
+  let proof := ((computeBlobKzgProof setup blob commitment).toOption.map (·.bytes)).getD
+    Bls.G1.infinityBytes
   let commitment ← Gen.frequency [(5, pure commitment), (1, genBad48 commitment)]
   let proof ← Gen.frequency [(5, pure proof), (1, genBad48 proof)]
   pure ⟨spec, commitment, proof⟩
@@ -193,7 +195,7 @@ def blobProofs (setup : TrustedSetup) (oracle : Oracle) : Property IO := propert
     let blob := t.spec.blob
     let made := computeBlobKzgProof setup blob t.commitment
     let got := match made with
-      | .ok proof => hexVec proof
+      | .ok proof => hexVec proof.bytes
       | .error _ => "error"
     match made with
     | .ok _ => label "proof: made"
@@ -238,7 +240,7 @@ def cells (setup : TrustedSetup) (oracle : Oracle) : Property IO := propertyM do
     let expected ← oracle.ask ["kzgcells", blobHex spec]
     match computeCellsAndKzgProofs setup spec.blob, computeCells spec.blob with
     | .ok (cells, proofs), .ok only =>
-      s!"{digest cells} {digest proofs}" === expected
+      s!"{digest cells} {digest (proofs.map (·.bytes))}" === expected
       ensure (only == cells) "the cells alone differ from the cells with proofs"
     | .error _, .error _ => expected === "error"
     | _, _ => failWith "the two cell computations disagree on whether the blob is valid"
@@ -289,7 +291,7 @@ def recovers (setup : TrustedSetup) (oracle : Oracle) : Property IO := propertyM
     let chosen := chosen.drop fewer
     let result := recoverCellsAndKzgProofs setup indices.toArray chosen.toArray
     let got := match result with
-      | .ok (cells, proofs) => s!"{digest cells} {digest proofs}"
+      | .ok (cells, proofs) => s!"{digest cells} {digest (proofs.map (·.bytes))}"
       | .error _ => "error"
     match result with
     | .ok _ =>
@@ -349,7 +351,7 @@ def verifiesCells (setup : TrustedSetup) (oracle : Oracle) : Property IO := prop
     let side (spec : BlobSpec) := do
       let .ok c := blobToKzgCommitment setup spec.blob | failWith "no commitment"
       let .ok (cells, proofs) := computeCellsAndKzgProofs setup spec.blob | failWith "no cells"
-      pure (c, cells, proofs)
+      pure (c.bytes, cells, proofs.map (·.bytes))
     let a ← side specA
     let b ← side specB
     let rows := picks.map fun (second, i) =>

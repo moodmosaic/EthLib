@@ -100,7 +100,7 @@ def minimums : List (String × List (Nat × String)) := [
   ("bls expand_message_xmd", [(1, "length 0, no block kept"),
     (6, "length of whole blocks, two or more"), (1, "length 8160, the 255 blocks"),
     (1, "refused: 8161 to 65535, too many blocks"), (3, "refused: above 65535"),
-    (1, "tag empty"), (1, "tag of 255 bytes, the longest kept"),
+    (1, "refused: tag empty"), (1, "tag of 255 bytes, the longest kept"),
     (1, "tag of 256 bytes, the shortest hashed"), (3, "tag above 256 bytes, hashed")]),
   ("bls hash to G2", [(12, "u0: g(x1) is a square, so x1"),
     (12, "u0: g(x1) is not a square, so x2")]),
@@ -134,23 +134,6 @@ def minimums : List (String × List (Nat × String)) := [
   ("kzg cells and their proofs", [(15, "blob: valid")]),
   ("kzg recovery of cells", [(10, "recovered")]),
   ("kzg batch verification of cells", [(15, "accepted")]),
-  ("xmss verifies valid signatures only", [(3, "accepted"),
-    (8, "refused: the bottom digest is not a codeword"),
-    (7, "refused: the top digest is not a codeword"),
-    (6, "refused: the path ends at another root"), (4, "refused: a wrong length")]),
-  ("xmss codewords", [(10, "a codeword"), (4, "refused: the sum is 105"),
-    (4, "refused: the sum is 107"),
-    (7, "refused: the sum is 106 and a last digit is not zero")]),
-  ("xmss path to the root", [(15, "the bottom layer"), (15, "the top layer"),
-    (14, "a key index below 2^16"), (14, "a key index of 2^16 or more, past the 16 levels")]),
-  ("xmss leaf of a one-time signature", [(15, "a leaf, from a codeword"),
-    (10, "refused: the digest is not a codeword")]),
-  ("vrf verifies valid openings only", [(6, "accepted"), (25, "refused")]),
-  ("sphincs signs, verifies and refuses changes", [
-    (20, "refused: the path ends at another root"),
-    (25, "refused: the bottom digest is not a codeword"),
-    (8, "refused: the middle digest is not a codeword"),
-    (10, "refused: the top digest is not a codeword")]),
   ("G1 accumulator against a scalar (StateMachine)", [
     (4, "add: the accumulator itself, a doubling"),
     (4, "add: its opposite, the point at infinity"),
@@ -179,8 +162,6 @@ def minimums : List (String × List (Nat × String)) := [
   ("every: a child key of any parent", [(18, "the parent has a leading zero byte"),
     (4, "the parent is one byte")]),
   ("every: the evaluation form over any domain", [(18, "the point is in the domain"),
-    (13, "the point is outside the domain")]),
-  ("every: codewords of leanSPHINCS", [(12, "a codeword"), (6, "refused: the sum is 127"),
-    (4, "refused: the sum is 129")])]
+    (13, "the point is outside the domain")])]
 
 end CurvesProperty

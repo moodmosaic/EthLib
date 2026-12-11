@@ -121,11 +121,11 @@ def sqrt2 : Property IO := pureIO do
   classify "not real, a square, the half is not a square of Fp" (z.c1.val != 0 && square &&
     half.any (!euler ·))
   match Fp2.sqrt z with
-  | .ok root =>
+  | some root =>
     let back := root * root
     ensure (square && back.c0.val == z.c0.val && back.c1.val == z.c1.val)
       "a root that does not square back"
-  | .error _ => ensure (!square) "a square without a root"
+  | none => ensure (!square) "a square without a root"
 
 /-! ## Encodings -/
 
@@ -193,7 +193,7 @@ def g1Decode (oracle : Oracle) : Property IO := propertyM do
 `realY` holds points whose `y` is real: the sign of such a `y` is that of its real part. -/
 def genG2Bytes (realY : List ByteArray) : Gen ByteArray := do
   let k ← genNear r
-  let valid : ByteArray := ⟨(G2.compress (G2.mulNat G2.generator k)).toArray⟩
+  let valid : ByteArray := ⟨(G2.compress (G1.mulNat G2.generator k)).toArray⟩
   let low ← Gen.frequency [(4, genBytesN 48 |>.map fun bs => bs.set! 0 (bs[0]! &&& 0x0f)),
     (1, beBytes 48 <$> ((p + ·) <$> Gen.nat (.linear 0 3))),
     (1, beBytes 48 <$> ((p - ·) <$> Gen.nat (.linear 1 4))),
@@ -264,7 +264,7 @@ def genG1 : Gen G1 :=
 /-- A point of the twist: of the subgroup, or of the twist only. -/
 def genG2 : Gen G2 :=
   Gen.frequency [
-    (4, (G2.mulNat G2.generator) <$> genNear r),
+    (4, (G1.mulNat G2.generator) <$> genNear r),
     (1, pure G2.zero),
     (3, Gen.filterMap (fun bs : ByteArray =>
       (G2.uncompress (vec 96 ((bs.set! 0 (bs[0]! &&& 0x1f ||| 0x80)).set! 48 (bs[48]! &&& 0x0f)))
@@ -309,7 +309,7 @@ def g1Group (oracle : Oracle) : Property IO := propertyM do
     render1 (G1.mul a (Fr.ofNat k)) === (← oracle.ask ["g1mul", toString (k % r), ta])
     ensure (G1.projectiveEq (spread a) a) "two forms of one point are not equal"
     ensure (G1.projectiveEq a b == (ta == tb)) "projective equality is not equality"
-    render1 (G1.mulModulus a) === (← oracle.ask ["g1mul", toString r, ta])
+    render1 (G1.mulGroupOrder a) === (← oracle.ask ["g1mul", toString r, ta])
 
 /-- The same on `G2`. -/
 def g2Group (oracle : Oracle) : Property IO := propertyM do
@@ -333,17 +333,17 @@ def g2Group (oracle : Oracle) : Property IO := propertyM do
     classify "the scalar is 1 or r - 1" (k == 1 || k + 1 == r)
     let sum ← oracle.ask ["g2add", ta, tb]
     render2 (G2.add a b) === sum
-    let spread (pt : G2) : G2 := G2.add (G2.double (G2.double (G2.double pt))) (G2.neg
-      (G2.add (G2.double (G2.double pt)) (G2.add (G2.double pt) pt)))
+    let spread (pt : G2) : G2 := G2.add (G1.double (G1.double (G1.double pt))) (G2.neg
+      (G2.add (G1.double (G1.double pt)) (G2.add (G1.double pt) pt)))
     render2 (spread a) === ta
     render2 (G2.add (spread a) b) === sum
     render2 (G2.add a (spread b)) === sum
     render2 (G2.add (spread a) (spread b)) === sum
-    render2 (G2.double a) === (← oracle.ask ["g2add", ta, ta])
+    render2 (G1.double a) === (← oracle.ask ["g2add", ta, ta])
     render2 (G2.add a (G2.neg a)) === "inf"
-    render2 (G2.mulNat a k) === (← oracle.ask ["g2mul", toString k, ta])
-    ensure (G2.projectiveEq (spread a) a) "two forms of one point are not equal"
-    ensure (G2.projectiveEq a b == (ta == tb)) "projective equality is not equality"
+    render2 (G1.mulNat a k) === (← oracle.ask ["g2mul", toString k, ta])
+    ensure (G1.projectiveEq (spread a) a) "two forms of one point are not equal"
+    ensure (G1.projectiveEq a b == (ta == tb)) "projective equality is not equality"
 
 /-- A multi-scalar multiplication is the sum of the products, one by one. -/
 def msm (oracle : Oracle) : Property IO := propertyM do
@@ -408,7 +408,7 @@ def genPairs : Gen (List (Nat × Nat)) := do
 def pairingChecks (oracle : Oracle) : Property IO := propertyM do
   let pairs ← forAll genPairs
   pure do
-    let points := pairs.map fun (a, b) => (G1.mulNat G1.generator a, G2.mulNat G2.generator b)
+    let points := pairs.map fun (a, b) => (G1.mulNat G1.generator a, G1.mulNat G2.generator b)
     let expected ← oracle.ask
       ("blspairing" :: points.flatMap fun (pt, q) => [render1 pt, render2 q])
     let got := pairingCheck points.toArray
@@ -432,7 +432,9 @@ def genDst : Gen ByteArray :=
     (3, Gen.element [0, 1, 254, 255, 256, 257, 300] >>= genBytesN),
     (2, pure Signatures.DST)]
 
-/-- `expand_message_xmd` is that of RFC 9380 section 5.3.1, for every length and tag. -/
+/-- `expand_message_xmd` is that of RFC 9380 section 5.3.1, for every length and tag.
+
+An empty tag is refused: section 3.1 asks for a tag of nonzero length. -/
 def expand (oracle : Oracle) : Property IO := propertyM do
   let (msg, dst) ← forAllWith (fun (m, d) => s!"{hex m} {hex d}")
     (Gen.zip (genBytes (.linear 0 200)) genDst)
@@ -446,7 +448,7 @@ def expand (oracle : Oracle) : Property IO := propertyM do
   classify "length 8160, the 255 blocks" (len == 8160)
   classify "refused: 8161 to 65535, too many blocks" (8160 < len && len ≤ 65535)
   classify "refused: above 65535" (len > 65535)
-  classify "tag empty" (dst.size == 0)
+  classify "refused: tag empty" (dst.size == 0)
   classify "tag of 255 bytes, the longest kept" (dst.size == 255)
   classify "tag of 256 bytes, the shortest hashed" (dst.size == 256)
   classify "tag above 256 bytes, hashed" (dst.size > 256)
@@ -464,27 +466,30 @@ def swuClasses (name : String) (u : Fp2) : TestT IO Unit := do
   let zu2 := HashToCurve.Z (F := Fp) * (u * u)
   let denom := zu2 * zu2 + zu2
   let x1 := if denom.isZero then HashToCurve.Bprime / (HashToCurve.Z * HashToCurve.Aprime)
-    else (-HashToCurve.Bprime / HashToCurve.Aprime) * (Fp2.one + denom.inverse)
+    else (-HashToCurve.Bprime / HashToCurve.Aprime) * (Bls.Fp2.one + denom.inverse)
   let gx1 := x1 * x1 * x1 + HashToCurve.Aprime * x1 + HashToCurve.Bprime
   classify s!"{name}: the exceptional case, a zero denominator" denom.isZero
   let x2 := zu2 * x1
   let root := match Fp2.sqrt gx1 with
-    | .ok y => some (true, y)
-    | .error _ => (Fp2.sqrt (x2 * x2 * x2 + HashToCurve.Aprime * x2 +
-        HashToCurve.Bprime)).toOption.map fun y => (false, y)
+    | some y => some (true, y)
+    | none => (Fp2.sqrt (x2 * x2 * x2 + HashToCurve.Aprime * x2 +
+        HashToCurve.Bprime)).map fun y => (false, y)
   match root with
   | some (first, y) =>
     classify s!"{name}: g(x1) is a square, so x1" first
     classify s!"{name}: g(x1) is not a square, so x2" (!first)
-    classify s!"{name}: the sign of y is changed" (HashToCurve.sgn0Fp2 u != HashToCurve.sgn0Fp2 y)
-    classify s!"{name}: the sign of y is kept" (HashToCurve.sgn0Fp2 u == HashToCurve.sgn0Fp2 y)
+    classify s!"{name}: the sign of y is changed" (Fp2.sgn0 u != Fp2.sgn0 y)
+    classify s!"{name}: the sign of y is kept" (Fp2.sgn0 u == Fp2.sgn0 y)
     classify s!"{name}: y has c0 = 0, so its sign is that of c1" (y.c0.val == 0)
     let (x, _) := if first then (x1, y) else (x2, y)
-    classify s!"{name}: the isogeny has a zero denominator" (HashToCurve.isoMapG2 x y).isInfinity
+    classify s!"{name}: the isogeny has a zero denominator"
+      (HashToCurve.isoMapG2 (x, Bls.Fp2.one, y)).isInfinity
   | none => label s!"{name}: no root"
   classify s!"{name}: u has c0 = 0" (u.c0.val == 0)
 
-/-- The hash to `G2` is py_ecc's `hash_to_G2`, and its point is in the subgroup. -/
+/-- The hash to `G2` is py_ecc's `hash_to_G2`, and its point is in the subgroup.
+
+Under an empty tag there is no hash, as RFC 9380 section 3.1 asks. -/
 def hashToG2 (oracle : Oracle) : Property IO := propertyM do
   let (msg, dst) ← forAllWith (fun (m, d) => s!"{hex m} {hex d}")
     (Gen.zip (genBytes (.linear 0 150)) genDst)
@@ -495,13 +500,15 @@ def hashToG2 (oracle : Oracle) : Property IO := propertyM do
       swuClasses "u1" us[1]
     | .error _ => label "no field elements"
     classify "tag above 255 bytes, hashed" (dst.size > 255)
-    classify "tag empty" (dst.size == 0)
+    classify "refused: tag empty" (dst.size == 0)
     classify "message empty" (msg.size == 0)
     match HashToCurve.hashToG2 (F := Fp) msg dst with
     | .ok pt =>
       render2 pt === (← oracle.ask ["h2g2any", hex msg, hex dst])
       ensure (G2.inSubgroup pt) "the hash is outside the subgroup"
-    | .error _ => failWith "the hash to the curve failed"
+    | .error _ =>
+      ensure (dst.size == 0) "the hash to the curve failed"
+      "error" === (← oracle.ask ["h2g2any", hex msg, hex dst])
 
 /-- A field element at the edges, where a map to the curve has its exceptional cases. -/
 def genU : Gen Nat := Gen.frequency [(2, Gen.nat (.linear 0 16)), (1, (p - ·) <$>
