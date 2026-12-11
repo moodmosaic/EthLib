@@ -249,14 +249,14 @@ def PoolEntry.holdsBlobProof : PoolEntry → Bool
 /-- An entry of the model as the pool of EthLib holds it. -/
 def PoolEntry.pooled (e : PoolEntry) (index : Nat) : PooledBlob where
   blob := if e.holdsBlob then some (Vector.replicate _ (blobByte index)) else none
-  blobProof := if e.holdsBlobProof then some (Vector.replicate 48 (blobByte index)) else none
+  blobProof := if e.holdsBlobProof then some ⟨Vector.replicate 48 (blobByte index)⟩ else none
   cells := Vector.ofFn fun i => if e.holdsCell i.val then
-    some (Vector.replicate _ (cellByte index i.val), Vector.replicate 48 (cellByte index i.val))
+    some (Vector.replicate _ (cellByte index i.val), ⟨Vector.replicate 48 (cellByte index i.val)⟩)
     else none
 
 /-- The pool of EthLib over the entries of the model, with the least limit the source allows. -/
 def blobPool (entries : Array PoolEntry) (serving : Bool) : BlobPool where
-  lookup h := ((List.range entries.size).find? fun i => hashOfIndex i == h).bind fun i =>
+  lookup h := ((List.range entries.size).find? fun i => hashOfIndex i == h.bytes).bind fun i =>
     entries[i]?.map (·.pooled i)
   serving
   maxRequest := 128
@@ -321,7 +321,7 @@ More hashes than the limit are `-38004`, and a pool that does not serve answers 
 def blobsRead : Property IO := pureIO do
   let c ← forAll genBlobsCase
   let pool := blobPool c.entries c.serving
-  let hashes := c.hashes.map fun h => (h.map hashOfIndex).getD unknownHash
+  let hashes : List VersionedHash := c.hashes.map fun h => ⟨(h.map hashOfIndex).getD unknownHash⟩
   let tooMany := c.hashes.length > 128
   let withProofs (e : Nat × PoolEntry) : Bool := e.2.holdsBlob && (List.range 128).all e.2.holdsCell
   -- Version 1.
@@ -336,11 +336,11 @@ def blobsRead : Property IO := pureIO do
   let expected2 := if tooMany then "E38004" else if !c.serving then "none" else
     toString (if each.all (·.isSome) then some (each.filterMap id) else none)
   blobsWord (fun r => toString (r.map (·.map fun (x : BlobAndProofV2) =>
-      (x.blob[0]!, x.proofs[127][0]!))))
+      (x.blob[0]!, x.proofs[127].bytes[0]!))))
     (getBlobsV2 pool hashes) === expected2
   let expected3 := if tooMany then "E38004" else if !c.serving then "none" else toString (some each)
   blobsWord (fun r => toString (r.map (·.map (·.map fun (x : BlobAndProofV2) =>
-      (x.blob[0]!, x.proofs[127][0]!)))))
+      (x.blob[0]!, x.proofs[127].bytes[0]!)))))
     (getBlobsV3 pool hashes) === expected3
   -- Version 4.
   let cells := c.hashes.map fun h => (c.entry h).bind fun (i, e) =>
@@ -350,7 +350,8 @@ def blobsRead : Property IO := pureIO do
   let expected4 := if tooMany then "E38004" else if !c.serving then "none" else
     toString (some cells)
   blobsWord (fun r => toString (r.map (·.map (·.map fun (x : BlobCellsAndProofsV1) =>
-      x.cells.map (·.map fun (cell, proof) => if cell[0]! == proof[0]! then cell[0]! else 0)))))
+      x.cells.map (·.map fun (cell, proof) =>
+        if cell[0]! == proof.bytes[0]! then cell[0]! else 0)))))
     (getBlobsV4 pool hashes c.bits) === expected4
 
 /-! ## Capabilities -/

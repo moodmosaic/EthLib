@@ -52,7 +52,7 @@ structure Node where
   model : ForkchoiceModel := {}
   /-- The block hash of each block of the model. -/
   hashes : Array Hash32 := #[]
-  tree : PayloadTree := []
+  tree : PayloadTree := {}
   head : Option Hash32 := none
   finalized : Option Hash32 := none
   builds : List Build := []
@@ -84,7 +84,7 @@ def shifted (own : Nat) (shift : Int) (last : Nat) : Nat :=
 def genShift : Gen Int := Gen.frequency [(8, pure 0), (1, pure (-1)), (1, pure 1), (1, pure 2)]
 
 /-- A hash from a JSON string of the oracle. -/
-def hashOfJson (j : Json) : Option Hash32 := (Serialization.JsonRpc.fixed "hash" 32 j).toOption
+def hashOfJson (j : Json) : Option Hash32 := (Serialization.JsonRpc.fixedBytes "hash" 32 j).toOption
 
 /-- The payload that the oracle writes for a case, with the answers allowed to the call. -/
 def askPayload (oracle : Oracle) (c : NewPayloadCase) : TestT IO (List String × Json) := do
@@ -113,8 +113,8 @@ def Node.addBlock (node : Node) (hash : Hash32) (parent : Option Nat) (ownValid 
   let known : KnownPayload := {
     parentHash := (parent.bind (node.hashes[·]?)).getD unknownHash
     valid := model.isValid index
-    number := UInt64.ofNat number, timestamp := UInt64.ofNat time, powTotalDifficulty := none }
-  { node with model, hashes := node.hashes.push hash, tree := node.tree ++ [(hash, known)] }
+    number, timestamp := time, powTotalDifficulty := none }
+  { node with model, hashes := node.hashes.push hash, tree := node.tree.insert hash known }
 
 /-- The block of the model that a selector names: the newest ones most often. -/
 def Node.pick (node : Node) (selector : Nat) : Option Nat :=
@@ -366,10 +366,10 @@ instance : Command ForkchoiceCmd Node Oracle IO where
           let stored : StoredPayload := {
             fork := checked.fork
             built := { block := checked.block, state := emptyState
-                       requests := requests.map fun r => ⟨r.toArray⟩, blockValue := value }
+                       requests := requests.map fun r => ⟨r.toArray⟩, blockValue := value
+                       blockAccessList := fun _ => ⟨#[0xc0]⟩ }
             bundle := ⟨[], [], []⟩
-            shouldOverrideBuilder := time % 2 == 0
-            blockAccessList := fun _ => ⟨#[0xc0]⟩ }
+            shouldOverrideBuilder := time % 2 == 0 }
           let build : Build := { id, key, time, parent, stored, params := payloadParams
                                  version := payloadVersion, value, requests }
           pure { node with builds := node.builds ++ [build] }
@@ -391,8 +391,10 @@ structure GetPayloadCmd where
   shift : Int
 
 /-- A trusted setup that the checks of an empty bundle do not read. -/
-def emptySetup : Cryptography.Kzg.TrustedSetup :=
-  ⟨Vector.replicate _ default, Vector.replicate _ default, Vector.replicate _ default⟩
+def emptySetup : Cryptography.Kzg.TrustedSetup where
+  g1LagrangeBrp := Vector.replicate _ default
+  g1Monomial := Vector.replicate _ default
+  g2Monomial := Vector.replicate _ default
 
 /-- The fields of the result of a version, by `shanghai.md`, `cancun.md` and `prague.md`. -/
 def resultFields (version : Nat) : List String :=
