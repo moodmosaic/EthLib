@@ -13,7 +13,7 @@
 # forkid_mainnet <head> <time>  Mainnet's identifier, checked against the EIPs' vectors.
 # topic <hex>                   The fork digest and name of a gossip topic.
 # subnet_name <base> <hex>      The subnet of a topic name.
-# message_id <altair 0/1> <topic> <data>   The gossip message ID of the consensus layer.
+# message_id <altair 0/1> <topic> <data> <cap>   The gossip message ID of the consensus layer.
 # subnets <node> <epoch> <per> <count> <extra> <n>   compute_subscribed_subnets.
 
 import hashlib
@@ -231,10 +231,14 @@ def subnet_name(base, word):
     return match.group(1)
 
 
-def message_id(altair, topic, data):
+def message_id(altair, topic, data, cap):
     topic, data = unhex(topic), unhex(data)
     try:
         body = bytes(cramjam.snappy.decompress_raw(data))
+        # EthLib's documented choice: a payload above the cap counts as one that is not Snappy.
+        # The source names no cap in this rule, and the cap `-` asks for its reading.
+        if cap != "-" and len(body) > int(cap):
+            raise MalformedError("above the payload cap")
         domain = bytes([1, 0, 0, 0])
     except Exception:
         body = data

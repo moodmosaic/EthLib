@@ -162,7 +162,7 @@ def handshake (oracle : Oracle) : Property IO := propertyM do
       (if record.isEmpty then "" else hex record)
     let size := (authdata.length / 2)
     let header := "646973637635" ++ "0001" ++ "02" ++ hexv nonce ++
-      hex ⟨(Base.natToBytes 2 size).toArray⟩ ++ authdata
+      hex ⟨(Base.ByteOrder.toBE 2 size).toArray⟩ ++ authdata
     let message ← oracle.ask ["discv5_gcm", initiator, hexv nonce, hex plaintext, hexv iv ++ header]
     let want ← oracle.ask ["discv5_write", hexv idB, hexv iv, "2", hexv nonce, authdata, message]
     let sealed := Discv5.sealHandshake (Fin.ofNat _ ephemeral) (Fin.ofNat _ staticA) challenge
@@ -193,10 +193,10 @@ def idVerify (oracle : Oracle) : Property IO := propertyM do
   let at_ ← forAll (Gen.nat (.constant 0 63))
   pure do
     let .ok sig := Discv5.idSign (Fin.ofNat _ sk) challenge ephPub idB | failWith "idSign"
-    let s := Base.bytesToNat (sig.toList.drop 32)
+    let s := Base.ByteOrder.ofBE (sig.toList.drop 32)
     let sig : ByteArray := match change with
       | "flip" => sig.set! at_ (sig[at_]! ^^^ 4)
-      | "high" => ⟨(sig.toList.take 32 ++ Base.natToBytes 32 (Fn.modulus - s)).toArray⟩
+      | "high" => ⟨(sig.toList.take 32 ++ (Base.ByteOrder.toBE 32 (Fn.modulus - s)).toList).toArray⟩
       | "short" => sig.extract 0 63
       | "long" => sig.push 0
       | "zero" => ⟨(sig.toList.take 32 ++ List.replicate 32 0).toArray⟩
