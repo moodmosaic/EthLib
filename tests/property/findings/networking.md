@@ -10,9 +10,9 @@ lake build networking-property
 lake exe networking-property 1000
 ```
 
-The last run was at 1,000 cases: 58 properties passed, 41,091 cases in all, in about 35 seconds.
-Four properties of the group `networking: findings` fail by design, and their reports are the evidence below.
-No property found a place where EthLib computes something other than its cited source.
+The last run was at 1,000 cases, on upstream master of 2026-12-11: 59 properties passed, 41,141 cases in all, in about 30 seconds.
+Five properties of the group `networking: findings` fail by design, and their reports are the evidence below.
+No property found a place where EthLib computes something other than its cited source, apart from one documented and deliberate choice (finding 3).
 Two inputs are refused by EthLib and read by the Rust `snap` crate; both are OPEN.
 
 ## What was tested
@@ -29,7 +29,7 @@ Two inputs are refused by EthLib and read by the Rust `snap` crate; both are OPE
 | snappy: a stream decodes as the format says | `Snappy.decodeFrames` | decoder written from `framing_format.txt` | 1000 | pass |
 | snappy: a stream decodes as cramjam's | `Snappy.decodeFrames` | cramjam | 1000 | pass |
 | snappy: the chunk limit of 65536 bytes | `Snappy.decodeFrames`, `maxChunkLength` | the same decoder | 30 | pass |
-| snappy: cramjam reads EthLib's stream | `Snappy.encodeFrames`, `encodeFramesLiteral` | cramjam | 1000 | pass |
+| snappy: cramjam reads EthLib's stream | `Snappy.encodeFrames`, `encodeFramesUncompressed` | cramjam | 1000 | pass |
 | snappy: EthLib reads cramjam's stream | `Snappy.decodeFrames` | cramjam | 1000 | pass |
 | varint: the consensus varint decodes | `Encoding.Varint.decode` | reader written from the consensus rules | 1000 | pass |
 | varint: the consensus varint encodes | `Encoding.Varint.encode` | the same reader | 1000 | pass |
@@ -58,24 +58,25 @@ Two inputs are refused by EthLib and read by the Rust `snap` crate; both are OPE
 | rlpx: the frames of one side | `Rlpx.deriveSecrets`, `writeFrame` | `rlpx.md`, "Framing" and "MAC" | 1000 | pass |
 | gossip: a topic string | `Gossip.parseTopic`, `topicString` | a pattern from the networking specification | 1000 | pass |
 | gossip: the name of a subnet topic | `Gossip.parseSubnetTopicName`, `subnetTopicName` | a pattern | 1000 | pass |
-| gossip: the message ID | `Gossip.messageId` | `hashlib`, with cramjam deciding validity | 1000 | pass |
+| gossip: the message ID | `Gossip.messageId` | `hashlib`, with cramjam deciding validity, at the payload cap of mainnet and at caps around the payload | 1000 | pass |
 | gossip: the subnets of a node | `Gossip.computeSubscribedSubnets` | `compute_subscribed_subnets`, transcribed | 1000 | pass |
-| gossip: the data of a message within its bounds | `Gossip.decodePayload` | the Snappy decoder and the bound | 1000 | pass |
-| reqresp: a payload reads as the consensus layer says | `ReqResp.decodePayload`, `Snappy.readFrames` | reader written from the specification | 1000 | pass |
-| reqresp: the reference reads EthLib's payload | `ReqResp.encodePayload`, `encodePayloadLiteral` | the same reader | 1000 | pass |
+| gossip: the data of a message within its bounds | `Gossip.decodePayload` | the Snappy decoder, the bound of the type and the payload cap | 1000 | pass |
+| reqresp: a payload reads as the consensus layer says | `ReqResp.decodePayload`, `Snappy.readFrames` | reader written from the specification, with the payload cap | 1000 | pass |
+| reqresp: the reference reads EthLib's payload | `ReqResp.encodePayload`, `encodePayloadUncompressed` | the same reader | 1000 | pass |
 | forkid: the identifier of a head | `Devp2p.Schedule.forkId` | EIP-2124 and EIP-6122 over `zlib.crc32` | 1000 | pass |
 | forkid: mainnet's identifiers | `Devp2p.Schedule.mainnet`, `ChainConfig.mainnet` | the tables of the EIPs | 1000 | pass |
-| forkid: the validation of a remote identifier | `Devp2p.Schedule.validate` | the rules of EIP-2124, as geth's filter | 1000 | pass |
-| libp2p: a signature is libsecp256k1's | `Libp2p.sign`, `encodeSignature` | coincurve 21.0.0 | 200 | pass |
+| forkid: the validation of a remote identifier | `Devp2p.Schedule.validatePeerForkId` | the rules of EIP-2124, as geth's filter | 1000 | pass |
+| libp2p: a signature is libsecp256k1's | `Libp2p.sign`, `Serialization.Der.encodeEcdsaSignature` | coincurve 21.0.0 | 200 | pass |
 | libp2p: a changed signature or key | `Libp2p.verify`, `decodeSignature`, `decodePublicKey` | coincurve (strict DER, low s) | 200 | pass |
 | libp2p: the peer ID of a key | `Libp2p.peerId`, `decodePeerId` | the bytes of the peer ID specification | 100 | pass |
 | noise: the XX handshake is noiseprotocol's | `Noise.writeMessage`, `readMessage`, `transport`, `encryptWithAd` | noiseprotocol 0.3.1 | 200 | pass |
-| yamux: two ends of a connection against a model (`StateMachine`) | `Yamux.send`, `receive`, `step`, `Stream.apply` | a model of the connection from the yamux specification | 1000 sequences of up to 80 frames | pass |
+| yamux: two ends of a connection against a model (`StateMachine`) | `Yamux.send`, `receive`, `step`, `Stream.apply`, `Session.put` | a model of the connection from the yamux specification | 1000 sequences of up to 80 frames | pass |
+| yamux: a stream past the ACK backlog is reset | `Yamux.receive`, `reply`, `Session.refuses`, `maxAckBacklog` | the sections "ACK backlog & backpressure" and "Opening a stream" of the yamux specification | 50 | pass |
 | mplex: two ends of a connection against a model (`StateMachine`) | `Mplex.send`, `receive`, `step` | a model from the mplex specification | 1000 sequences of up to 60 frames | pass |
 | rlpx: frames of a session, both directions (`StateMachine`) | `Rlpx.writeFrame`, `readFrame`, `Secrets.egress`, `ingress` | what was written is read, a changed frame is refused | 300 sequences of up to 20 frames | pass |
-| gossipsub: the router, scripted (`Command`, deterministic) | `receiveRpc`, `join`, `leave`, `publish`, `heartbeat` | a model from gossipsub v1.0 and v1.1 | 1 | pass |
+| gossipsub: the router, scripted (`Command`, deterministic) | `receiveRpc`, `join`, `leave`, `publish`, `heartbeat`, `disconnect` | a model from gossipsub v1.0, v1.1 and v1.2 | 1 | pass |
 | gossipsub: the router, random commands (`Command`, madhouse) | the same | the same | 1000 sequences of up to 15 commands | pass |
-| gossipsub: the router, long sequences (`Command`, madhouse) | the same | the same | 1000 sequences of 30 scripted and up to 120 random commands | pass |
+| gossipsub: the router, long sequences (`Command`, madhouse) | the same | the same | 1000 sequences of 33 scripted and up to 120 random commands | pass |
 | gossipsub: the router with flood publishing (`Command`, madhouse) | the same, `floodPublish` | the same | 1000 sequences as above | pass |
 
 The discv5 reference reproduces the vectors of `discv5-wire-test-vectors.md` when it starts: the key derivation, the ID signature and the WHOAREYOU packet.
@@ -87,20 +88,37 @@ The QUIC reference gives the client Initial secret of RFC 9001 Appendix A.1.
 `StateMachine` is used where a specification fixes the transitions: the frames of yamux, of mplex, and of an RLPx session.
 A yamux or mplex connection has two ends, and EthLib keeps the table of one end.
 So the system under test is two tables, each frame is sent by one and received by the other, and the model is one table of the connection that knows nothing of ends.
-After every frame, each end must hold exactly its view of the model: opener, ACK, FIN and RST of each side, and both windows.
-A frame that its sender may send must be taken by its receiver, and one that it may not send must be refused, except for the frames that cross a reset, which SOUNDNESS.md documents.
+The model holds the open streams only: a stream leaves once both directions are closed, and its ID never opens again.
+After every frame, each end must hold exactly its view of the model: opener, ACK and FIN of each side, both windows, the highest ID that each end opened (the next ID in mplex), and in yamux the count of streams not yet answered.
+A frame that its sender may send must be taken by its receiver, and one that it may not send must be refused.
+The exception is a frame on a stream that has left the table: the receiver takes it and drops it, with its table unchanged, since it may have crossed a reset, as SOUNDNESS.md documents.
+The ACK backlog of 256 streams is past what a sequence of 80 frames reaches, so it has a property of its own.
 
-`Command` is used for the gossipsub router, where each event is a type with its own instance: `Tick`, `Subscribe`, `Receive`, `Graft`, `Prune`, `IHave`, `IWant`, `Join`, `Leave`, `Publish`, `Heartbeat`.
-The state holds EthLib's `RouterState` and a model beside it: the seen cache with times, the message cache with ages, every backoff, the subscriptions and the fanout.
-Each command checks what gossipsub asks of the answer, and then the invariants: no explicit peer in a mesh, no peer in a mesh within its backoff, no peer twice, backoffs equal to the model's, the caches answering as the model, the gossip windows, the fanout.
+`Command` is used for the gossipsub router, where each event is a type with its own instance: `Tick`, `Subscribe`, `Receive`, `Graft`, `Prune`, `IHave`, `IWant`, `IDontWant`, `Disconnect`, `Join`, `Leave`, `Publish`, `Heartbeat`.
+The state holds EthLib's `RouterState` and a model beside it: the seen cache with times, the message cache with ages, every backoff, the subscriptions, the fanout, the counts of the gossip of each peer, the IDONTWANTs with their times, and the outbound peers.
+Each command checks what gossipsub asks of the answer and the events that the router names for the score, and then the invariants: no explicit peer in a mesh, no peer in a mesh within its backoff, no peer twice, backoffs equal to the model's, the caches answering as the model, the gossip windows, the fanout, the counts, and the peers that a message is held back from.
+The limits are small so that a few commands reach them: two IHAVEs, two asked IDs and two IDONTWANT messages of a peer in a heartbeat, and two answers of a message to a peer.
 Where the router may choose, the commands check the bounds and that it could not take more: the mesh after a heartbeat, the outbound quota, the best peer kept, the fanout top-up, the count of gossip targets.
 The scores are fixed per peer, so every threshold is crossed: negative, below gossip, below publish, graylisted, and two explicit peers.
+
+### What follows upstream master of 2026-12-11
+
+No property was removed.
+These statements changed with the code they test.
+
+- yamux and mplex keep only the open streams, an ID opens once, and a frame of the peer on a stream that has left is dropped (#5151, #5153); the models do the same, and now compare the marks and the backlog too.
+- A yamux stream past the ACK backlog is reset (#5142): a new property.
+- The router leaves the sender out of a forward (#5442) and applies the limits of v1.1 on IHAVE and IWANT (#5126); the model counts both, and the commands draw peers 0 and 6 more often so that the limits are reached.
+- The router honours IDONTWANT (#5398), names the events of the score (#5405) and has `disconnect` (#5406): two new commands, and every command checks the events.
+- The payload cap is an argument (#4679, #5135): the message ID and both payload properties draw it, and the reference takes it.
+  Data above the cap gets another ID than the source gives it, by a choice that EthLib writes down: a new property of the findings group, and finding 3.
+- The other changes are names (#3701, #5964).
 
 ## Findings
 
 ### 1. A Snappy preamble of six bytes is refused (OPEN)
 
-Definition: `preambleMaxLength` and `readPreambleAux`, `EthLib/Networking/Snappy/Block.lean:53` and `:121`.
+Definition: `preambleMaxLength` and `readPreamble`, `EthLib/Networking/Snappy/Block.lean:26` and `:81`.
 
 Counterexample: the block `80 80 80 80 80 00`.
 
@@ -110,7 +128,7 @@ Reference: cramjam 2.14.0, which is the Rust `snap` crate, reads it as the empty
 
 Source: `format_description.txt` §1 says "The stream starts with the uncompressed length (up to a maximum of 2^32 - 1), stored as a little-endian varint."
 It sets no minimal form and no byte count.
-EthLib's own docstring says "The format sets no minimality rule. So `80 00` is a valid preamble for the length zero."
+EthLib's own comment says "The format sets no minimality rule, so 0x80 0x00 is a valid preamble for the length zero."
 By that reading the six-byte form is a valid preamble too, and EthLib refuses it.
 The C++ reference (`Varint::Parse32WithLimit`) reads at most five bytes, as EthLib does, so the two implementations of the format disagree with each other.
 Go's `snappy.DecodedLen` reads the length with `binary.Uvarint`, as `snap` does; I did not run it.
@@ -125,11 +143,11 @@ Command: `lake exe networking-property 100 2>&1 | grep -A8 'preamble'`.
 
 ### 2. A framed stream of no chunks is refused (OPEN)
 
-Definition: `decodeFramesList` and `readFrames`, `EthLib/Networking/Snappy/Frame.lean:191` and `:230`; `ReqResp.decodePayload`, `EthLib/Networking/ReqResp/Encoding.lean:164`.
+Definition: `decodeFramesList` and `readFrames`, `EthLib/Networking/Snappy/Frame.lean:202` and `:250`; `ReqResp.decodePayload`, `EthLib/Networking/ReqResp/Encoding.lean:150`.
 
 Counterexample: the empty stream, and the payload `00` (a length of zero with nothing after it).
 
-EthLib: `Snappy.decodeFrames ""` gives `missingStreamIdentifier none`, and `ReqResp.decodePayload 0 100 "00"` gives the same error.
+EthLib: `Snappy.decodeFrames ""` gives `missingStreamIdentifier none`, and `ReqResp.decodePayload 10485760 0 100 "00"` gives the same error.
 
 Reference: cramjam frames no data as no bytes, and reads no bytes as no data.
 
@@ -145,16 +163,40 @@ What would decide it: what the clients send for an empty payload; I did not capt
 
 Command: `lake exe networking-property 100 2>&1 | grep -A8 'no chunks\|no stream'`.
 
+### 3. Data that declares more than the payload cap is hashed as raw data (OPEN: documented and deliberate)
+
+Definition: `Gossip.messageId`, `EthLib/Networking/Gossip/MessageId.lean:82`.
+
+Counterexample: the topic `/eth2/00000000/beacon_block/ssz_snappy` and the data `01 00 00`, a block of one zero byte, under a payload cap of 0, at Altair.
+
+EthLib: the ID `20aff983…`, which is `MESSAGE_DOMAIN_INVALID_SNAPPY` with the three bytes as they are.
+
+Reference: `722a5f65…`, which is `MESSAGE_DOMAIN_VALID_SNAPPY` with the byte that cramjam decompresses.
+
+Source: `p2p-interface.md` of phase 0 at the pinned commit says "If `message.data` has a valid snappy decompression, set `message-id` to the first 20 bytes of the `SHA256` hash of the concatenation of `MESSAGE_DOMAIN_VALID_SNAPPY` with the snappy decompressed message data".
+That rule names no cap.
+EthLib's docstring says "Data whose Snappy preamble declares more than the cap is hashed as raw data, unlike in the source."
+SOUNDNESS.md calls it a choice of EthLib: a preamble may declare `2^32 - 1` bytes, and the ID is computed before the message is validated.
+Upstream made the change in pull request #5135.
+
+Consequence: a node rejects a payload above the cap whatever its ID, so the two IDs differ only for a message that neither side takes.
+A client that decompresses before it bounds keeps such a message in its seen cache under the other ID.
+
+The property draws data that decompresses and sets the cap one byte below its payload; the reference is asked with no cap (the cap `-` of `message_id`).
+The passing property `gossip: the message ID` asks the reference with the cap, so it checks the choice at caps around the payload.
+
+Command: `HEDGEHOG_ONLY="past the payload cap" lake exe networking-property 100`.
+
 ### Documented choices that differ from implementations I know
 
-These are not findings of a property; the router commands check EthLib's documented reading.
-Both are stated in the module docstring of `Gossip/Router.lean`.
+These are not findings of a property; the properties check EthLib's documented reading.
 
-- "A GRAFT declined under the outbound quota gets no answer."
+- "A GRAFT declined under the outbound quota gets no answer.", in SOUNDNESS.md.
   Gossipsub v1.1 says the router "only accepts the new peer in the mesh if it is an outbound connection" and names no answer.
   go-libp2p-pubsub answers with a PRUNE; without one the peer keeps this node in its mesh.
-- "A message goes to every peer in the mesh, the peer that sent it included, as v1.0 says."
-  v1.0 says "it will forward the message to every peer in its local gossipsub topic mesh", and earlier, of flooding, that a router "never forwards a message back to the source".
+
+The router forwarded a message to every peer of the mesh, the sender included, and this list said so.
+Since #5442 it leaves the sender out, and the `Receive` command asks for that.
 
 ### Harness mistakes, one line each
 
@@ -162,9 +204,13 @@ Both are stated in the module docstring of `Gossip/Router.lean`.
 - The smallest discv5 packet is a WHOAREYOU packet, not a message packet; the size property built the wrong one.
 - The heartbeat may add `D_out` outbound peers after it fills a mesh to `D`; the command first asked for exactly `D`.
 - A yamux or mplex frame that crosses a reset is taken and dropped by the end that reset, as SOUNDNESS.md says; the machines first called that a disagreement.
+- The property of the ACK backlog first asked for 256 streams in the table at the end; the streams that were answered stay, so the table holds 256 and those.
+- The cap of a message ID was first drawn apart from the data, so three cases in a hundred passed it, too few to ask a minimum of; the cap is now often the size of the payload or one below, and the minimum is one case in a hundred.
 - Installing `eth-enr` downgraded `rlp`, `eth-keys`, `eth-utils`, `eth-typing`, `cytoolz` and `pycryptodome` in the shared `.venv`; I removed it at once and restored the listed versions (`typing_extensions` went from 4.15.0 to 4.16.0).
 
 ## Not covered
+
+This list is of the first round, and the decoders driver has since taken most of it: see `findings/decoders.md`.
 
 - `Quic/Frame.lean` and the decoder of `Quic/Packet.lean`: only `Packet.encode` runs, inside the protection property; aioquic's `pull_quic_header` and frame readers are the reference to use next.
 - `Quic/Tls/*` and `Libp2p/Tls.lean` (about 2,000 lines): no property; they need a TLS 1.3 reference driven message by message.
@@ -178,9 +224,14 @@ Both are stated in the module docstring of `Gossip/Router.lean`.
 - `Discv5.makeWhoareyou`, `readWhoareyou`, `sealMessage`, `openMessage`, and `Discv4.recordSignedBy`.
 - Snappy copies with an offset above 65535 that are valid: they need more than 64 KiB of output, and the generator stays small.
 - The gossip subnets with the real `compute_shuffled_index`: the property passes a rotation as the shuffle to both sides.
-- The router with scores that change over time, peers that disconnect, and IDONTWANT.
+- The router with scores that change over time: `Gossip/Score.lean` and `Gossip/Scoring.lean`, the score function and the router that keeps it, have no property.
+- The limits of the router at other values than the small ones of the model, a limit of zero, and several control messages in one RPC.
+- `Snappy.compressChecked` on an input of more than `2^32 - 1` bytes.
 
 ## Notes on lean-hedgehog
+
+These notes are of the first round.
+lean-hedgehog 0.3.0 has since added `classify`, `cover`, `buildIn`, `scenarioFrom` and `mustFail`, and the driver now fails unless every finding fails.
 
 What worked well.
 

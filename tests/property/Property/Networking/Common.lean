@@ -27,7 +27,7 @@ def genSecret : Gen Nat :=
   (fun n => n % (Fn.modulus - 1) + 1) <$> genNatBits 256
 
 /-- The 32 bytes of a private key. -/
-def secretHex (sk : Nat) : String := hex ⟨(Base.natToBytes 32 sk).toArray⟩
+def secretHex (sk : Nat) : String := hex ⟨(Base.ByteOrder.toBE 32 sk).toArray⟩
 
 /-- The public key of a private key. -/
 def publicOf (sk : Nat) : Point := Point.mul (Fin.ofNat _ sk) Point.generator
