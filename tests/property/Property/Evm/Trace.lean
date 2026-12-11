@@ -36,6 +36,8 @@ def errorName : EvmError → String
   | .unspecifiedOpcode _ => "unspecified opcode"
   | .encoding _ => "encoding error"
   | .forkNotYetSpecified _ => "fork not specified"
+  | .wordOverflow _ => "word overflow"
+  | .unknownBlockHash _ => "unknown block hash"
 
 /-- The mnemonic of a byte: that of its opcode at any fork, or `INVALID` with the byte. -/
 def opName (byte : UInt8) : String :=
@@ -191,9 +193,12 @@ def Trace.see (t : Trace) (evm : Evm fork Meter)
              memoryGrew := t.memoryGrew || caller.memory.size > evm.memory.size
              pending := (depth, byte) :: t.pending, lastEnd := "" }
 
-/-- The observer that keeps a trace. -/
-def traceObserver : StepObserver (StateT Trace (Except EvmError)) fork Meter :=
-  fun evm result => modify fun t => t.see evm result
+/-- The observer that keeps a trace.
+
+It reads the end of a message from the next step of its caller, so it ignores the end event. -/
+def traceObserver : RunObserver (StateT Trace (Except EvmError)) fork Meter
+  | .step evm result => modify fun t => t.see evm result
+  | .ended _ => pure ()
 
 /-- The trace of a message of a scenario, with the frame that ends it. -/
 def traceMessage (fork : Fork) (create static : Bool) (gas value : Nat) (data code : ByteArray)
