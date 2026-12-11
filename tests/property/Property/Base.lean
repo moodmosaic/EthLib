@@ -1,6 +1,8 @@
 import Hedgehog
 import Support
 import EthLib.Base
+import EthLib.Cryptography.Unicode
+import EthLib.Networking.Encoding.ByteReader
 
 /-!
 # The base layer, on generated inputs
@@ -14,6 +16,8 @@ It is that of a reference implementation (`oracle/base.py`), or of arithmetic on
 -/
 
 open Hedgehog Support EthLib EthLib.Base
+open EthLib.Networking.Encoding
+  (ByteReader.Reader ByteReader.bytes ByteReader.uint ByteReader.require)
 
 namespace BaseProperty
 
@@ -65,7 +69,7 @@ def nfkd (oracle : Oracle) : Property IO := propertyM do
     let expected ← oracle.ask ("nfkd" :: points chars)
     if expected = "skip" then pure ()
     else
-      let got := points (Unicode.nfkd (String.ofList chars)).toList
+      let got := points (Cryptography.Unicode.nfkd (String.ofList chars)).toList
       (if got.isEmpty then "-" else " ".intercalate got) === expected
 
 /-! ## Integers -/
@@ -107,12 +111,12 @@ def signed : Property IO := pureIO do
 def endian : Property IO := pureIO do
   let len ← forAll (Gen.nat (.linear 0 40))
   let n ← forAll (genNatBits (8 * len))
-  let be := natToBytes len n
+  let be := (ByteOrder.toBE len n).toList
   be.length === len
-  bytesToNat be === n
-  let le := (uintToBytes len n).toList
+  ByteOrder.ofBE be === n
+  let le := (ByteOrder.toLE len n).toList
   le === be.reverse
-  bytesToUint (uintToBytes len n) === n
+  ByteOrder.ofLE (ByteOrder.toLE len n) === n
 
 /-- Hexadecimal text reads back, in either case, and nothing else reads. -/
 def hexRoundTrip : Property IO := pureIO do
@@ -201,8 +205,8 @@ def readerMachine : StateMachine ReaderModel Read (List UInt8) IO where
         ensure (!s.accepts t) "the reader refused a field that is there"
         pure input
     match t with
-    | .bytes n => run (ByteReader.bytes () n) field
-    | .uint n => run (ByteReader.uint () n) (bytesToNat field)
+    | .bytes n => run (ByteReader.bytes (fun _ => ()) n) field
+    | .uint n => run (ByteReader.uint (fun _ => ()) n) (ByteOrder.ofBE field)
     | .require holds => run (ByteReader.require (holds = true) ()) ()
   invariants input s := input === s.data.drop s.pos
 
@@ -232,8 +236,8 @@ structure PutBE where
   n : Nat
 
 instance : Command PutBE Stream Unit IO where
-  apply _ c s :=
-    pure { bytes := s.bytes ++ natToBytes c.len c.n, pending := s.pending ++ [.be c.len c.n] }
+  apply _ c s := pure { bytes := s.bytes ++ (ByteOrder.toBE c.len c.n).toList,
+                        pending := s.pending ++ [.be c.len c.n] }
   label c := s!"PUT_BE({c.len}, {c.n})"
   build _ := do
     let len ← Gen.nat (.constant 0 33)
@@ -245,7 +249,7 @@ structure PutLE where
   n : Nat
 
 instance : Command PutLE Stream Unit IO where
-  apply _ c s := pure { bytes := s.bytes ++ (uintToBytes c.len c.n).toList,
+  apply _ c s := pure { bytes := s.bytes ++ (ByteOrder.toLE c.len c.n).toList,
                         pending := s.pending ++ [.le c.len c.n] }
   label c := s!"PUT_LE({c.len}, {c.n})"
   build _ := do
@@ -277,8 +281,8 @@ structure Take where
 
 /-- Read a text behind its length. -/
 def takeText : ByteReader.Reader Unit String := do
-  let len ← ByteReader.uint () 1
-  let bytes ← ByteReader.bytes () len
+  let len ← ByteReader.uint (fun _ => ()) 1
+  let bytes ← ByteReader.bytes (fun _ => ()) len
   match String.fromUTF8? ⟨bytes.toArray⟩ with
   | some text => pure text
   | none => throw ()
@@ -293,10 +297,10 @@ instance : Command Take Stream Unit IO where
       | .ok (got, rest) => do holds got; pure { bytes := rest, pending }
       | .error () => failWith "the stream is short"
     match item with
-    | .be len n => finish (ByteReader.uint () len) (· === n)
-    | .le len n => finish (ByteReader.bytes () len) fun field =>
+    | .be len n => finish (ByteReader.uint (fun _ => ()) len) (· === n)
+    | .le len n => finish (ByteReader.bytes (fun _ => ()) len) fun field =>
         if h : field.length = len then
-          bytesToUint (⟨field.toArray, by simpa using h⟩ : Vector UInt8 len) === n
+          ByteOrder.ofLE (⟨field.toArray, by simpa using h⟩ : Vector UInt8 len) === n
         else failWith "the field has another length"
     | .hex bytes => finish takeText fun text =>
         (hexBytes? (text.toList.drop 2)).map (·.toList) === some bytes
