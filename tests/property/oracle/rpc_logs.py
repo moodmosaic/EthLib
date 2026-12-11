@@ -4,6 +4,8 @@
 #         The signed transactions of each block, and the hash of each block.
 #     rpc <activations> <blocks> <side> <marks> <method> <params>
 #         The result of a method as JSON text, or `error <codes>`, `error *` for any code.
+#     schemalogs <activations> <blocks> <side> <marks> <filter>
+#         The logs of a filter as the schema has it, with no bound on its topic positions.
 #
 # A block is `fork|header|txs`, and blocks are joined with `;`.
 # A header is the eleven fields of `HeaderSpec.show`, joined with `,`.
@@ -360,8 +362,10 @@ class Chain:
         return None if number is None else self.by_number(number)
 
     def find(self, digest):
-        """The first block that holds a transaction, canonical blocks first, and its index."""
-        for block in self.blocks + self.side:
+        """The first canonical block that holds a transaction, and its index."""
+        # `transaction.yaml`: the result never names a block that is not canonical.
+        # No text says where `debug_getRawTransaction` looks, and the model reads it the same way.
+        for block in self.blocks:
             for index, tx in enumerate(block.txs):
                 if tx.hash == digest:
                     return block, index
@@ -448,11 +452,16 @@ def number_tag_or_hash(made, value):
     return number_or_tag(made, value)
 
 
-def topic_filter(value):
+def topic_filter(value, bounded):
     """What a filter takes at each position of the topics: none for any topic."""
     if value is None:
         return []
     if not isinstance(value, list):
+        raise invalid()
+    # The schema `FilterTopics` sets no bound on the positions, and a log has four topics at most.
+    # EthLib writes down that it refuses a filter of more, as go-ethereum does (`maxTopics`).
+    # The command `rpc` follows that choice, and `schemalogs` follows the schema.
+    if bounded and len(value) > 4:
         raise invalid()
     out = []
     for entry in value:
@@ -475,12 +484,12 @@ def address_filter(value):
     return [bytes.fromhex(entry[2:]) for entry in entries]
 
 
-def get_logs(made, filt):
+def get_logs(made, filt, bounded=True):
     """The logs of a filter, by the text of eth_getLogs and the schema `Filter`."""
     if not isinstance(filt, dict):
         raise invalid()
     addresses = address_filter(filt.get("address"))
-    topics = topic_filter(filt.get("topics"))
+    topics = topic_filter(filt.get("topics"), bounded)
     head = made.blocks[-1].number
 
     def bound(name):
@@ -636,4 +645,13 @@ def rpc(*words):
     return json.dumps(result, separators=(",", ":"))
 
 
-COMMANDS = {"chain": chain, "rpc": rpc}
+def schemalogs(*words):
+    made = chain_of(words[:4])
+    try:
+        result = get_logs(made, json.loads(words[4]), bounded=False)
+    except RefusedError as refused:
+        return f"error {refused}"
+    return json.dumps(result, separators=(",", ":"))
+
+
+COMMANDS = {"chain": chain, "rpc": rpc, "schemalogs": schemalogs}

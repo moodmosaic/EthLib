@@ -67,7 +67,7 @@ def forkIdOfHead (oracle : Oracle) : Property IO := propertyM do
     s!"{hexVec got.hash},{got.next.toNat}" === want
     let forks := c.schedule.forks.length
     classify "a chain with a fork by block and a fork by time"
-      (!c.schedule.blocks.isEmpty ∧ !c.schedule.times.isEmpty)
+      (!c.schedule.forkBlocks.isEmpty ∧ !c.schedule.forkTimes.isEmpty)
     classify "the head has passed a fork and not all" (0 < (c.schedule.passed number time).length ∧
       (c.schedule.passed number time).length < forks)
     classify "the head has passed every fork" (got.next = 0)

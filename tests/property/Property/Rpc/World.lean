@@ -168,8 +168,10 @@ def HeaderSpec.show (s : HeaderSpec) : String :=
     hexVec s.parentHash]
 
 /-- A trusted setup of points at infinity, which no property here reads. -/
-def noSetup : Cryptography.Kzg.TrustedSetup :=
-  ⟨Vector.replicate _ default, Vector.replicate _ default, Vector.replicate _ default⟩
+def noSetup : Cryptography.Kzg.TrustedSetup where
+  g1LagrangeBrp := Vector.replicate _ default
+  g1Monomial := Vector.replicate _ default
+  g2Monomial := Vector.replicate _ default
 
 /-- A record of a block from its parts, with the hash of its header. -/
 def recordOf (fork : Fork) (header : Header fork) (state : State.State)
@@ -185,7 +187,7 @@ def viewOf (config : ChainConfig) (canonical : List BlockRecord)
     (side : List BlockRecord := []) : Option ChainView :=
   if nonempty : canonical ≠ [] then
     some { config, canonical, nonempty, side, safe, finalized, pending, networkId := 1
-           setup := noSetup }
+           kzgSetup := noSetup }
   else none
 
 end RpcProperty
