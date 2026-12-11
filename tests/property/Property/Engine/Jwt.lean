@@ -180,7 +180,7 @@ def TokenCase.token (t : TokenCase) (tag : String) : String :=
 /-- What EthLib says of a token, as the oracle names it. -/
 def jwtVerdict (secret : ByteArray) (clock : Nat) (token : String) : String :=
   match Jwt.authenticate secret token with
-  | .ok time => if Jwt.Json.within time clock then "ok" else "error iat"
+  | .ok time => if Jwt.Json.issuedAtWithinWindow time clock then "ok" else "error iat"
   | .error (.secretLength _) => "error secret"
   | .error (.compact _) => "error compact"
   | .error .header => "error header"
@@ -211,7 +211,7 @@ def jwtChecks (oracle : Oracle) : Property IO := propertyM do
     annotate s!"token {token}"
     let expected ← oracle.ask ["jwtcheck", hex secret, toString t.clock, textHex token]
     jwtVerdict secret t.clock token === expected
-    Jwt.check secret token t.clock === (expected == "ok")
+    Jwt.acceptsToken secret token t.clock === (expected == "ok")
 
 /-- A token that EthLib builds is one that PyJWT verifies, with the issued-at time alone. -/
 def jwtBuilds (oracle : Oracle) : Property IO := propertyM do
