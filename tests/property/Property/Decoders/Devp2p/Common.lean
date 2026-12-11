@@ -25,7 +25,7 @@ instance : Repr Item := ⟨fun i _ => itemText i⟩
 
 /-- The big-endian bytes of a number, with no leading zero byte, so none for zero. -/
 def natBytes (n : Nat) : List UInt8 :=
-  if h : n = 0 then [] else natBytes (n / 256) ++ [UInt8.ofNat (n % 256)]
+  if _ : n = 0 then [] else natBytes (n / 256) ++ [UInt8.ofNat (n % 256)]
 termination_by n
 decreasing_by omega
 
@@ -37,7 +37,7 @@ def genSecret : Gen Nat :=
   (fun n => n % (Fn.modulus - 1) + 1) <$> genNatBits 256
 
 /-- The 32 big-endian bytes of a number. -/
-def bytes32 (n : Nat) : ByteArray := ⟨(Base.natToBytes 32 n).toArray⟩
+def bytes32 (n : Nat) : ByteArray := ⟨(Base.ByteOrder.toBE 32 n).toArray⟩
 
 /-- The 32 bytes of a private key, in hexadecimal. -/
 def secretHex (sk : Nat) : String := hex (bytes32 sk)

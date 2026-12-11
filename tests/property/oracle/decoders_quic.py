@@ -22,6 +22,7 @@ from decoders_util import tohex, unhex
 MAX_VARINT = (1 << 62) - 1
 
 # RFC 9000, Table 3: the packets that may carry each frame type.
+# Its verified erratum 7365 takes RETIRE_CONNECTION_ID, 0x19, out of 0-RTT packets.
 EVERY, NOT_ZERO_RTT, DATA, ONE_RTT = "IH01", "IH1", "01", "1"
 ALLOWED = {
     0x00: EVERY,
@@ -32,7 +33,9 @@ ALLOWED = {
     0x05: DATA,
     0x06: NOT_ZERO_RTT,
     0x07: ONE_RTT,
-    **dict.fromkeys(range(0x08, 0x1B), DATA),
+    **dict.fromkeys(range(0x08, 0x19), DATA),
+    0x19: ONE_RTT,
+    0x1A: DATA,
     0x1B: ONE_RTT,
     0x1C: EVERY,
     0x1D: DATA,
