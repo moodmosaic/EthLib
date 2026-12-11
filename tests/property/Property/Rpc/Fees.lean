@@ -7,7 +7,9 @@ import Property.Rpc.World
 
 So a view here is plain fields: forks on a timeline, headers, and transactions with a gas used.
 
-The request goes through `ChainView.call` as JSON, so the readers of its parameters run too.
+The request goes through `ChainView.dispatchMethod` as JSON.
+
+So the readers of its parameters run too.
 
 The reference is `oracle/rpc_fees.py`, a model from `fee_market.yaml`, the fee EIPs and go-ethereum.
 -/
@@ -44,7 +46,7 @@ def FeeTx.toTransaction (t : FeeTx) : Transaction :=
                       data := .empty, accessList := [], yParity := 0, r := 1, s := 1 }
   | 3 => .blob { chainId := 1, nonce := 0, maxPriorityFeePerGas := u t.priority
                  maxFeePerGas := u t.maxFee, gas := 21000, to, value := 0, data := .empty
-                 accessList := [], maxFeePerBlobGas := 1, blobVersionedHashes := [word32 1]
+                 accessList := [], maxFeePerBlobGas := 1, blobVersionedHashes := [⟨word32 1⟩]
                  yParity := 0, r := 1, s := 1 }
   | _ => .setCode { chainId := 1, nonce := 0, maxPriorityFeePerGas := u t.priority
                     maxFeePerGas := u t.maxFee, gas := 21000, to, value := 0, data := .empty
@@ -90,16 +92,16 @@ def showActivation : Activation → String
 /-- The blob schedule of EthLib with three numbers, which the generator keeps within its bounds. -/
 def scheduleOf (numbers : Nat × Nat × Nat) : BlobSchedule :=
   let (target, most, fraction) := numbers
-  if ok : target ≤ most ∧ 0 < most ∧ 0 < fraction then
-    ⟨target, most, fraction, ok.1, ok.2.1, ok.2.2⟩
-  else ⟨3, 6, 3338477, by decide, by decide, by decide⟩
+  match BlobSchedule.ofNat target most fraction with
+  | .ok schedule => schedule
+  | .error _ => { target := 3, max := 6, baseFeeUpdateFraction := 3338477 }
 
 /-- The configuration of the chain of a view. -/
 def FeeView.config (v : FeeView) : ChainConfig where
   chainId := 1
   depositContractAddress := addressOf 0xde 0x90
   activations := v.activations
-  blobSchedules := v.schedules.map fun (a, numbers) => (a, scheduleOf numbers)
+  blobSchedules := v.schedules.map fun (a, numbers) => (none, a, scheduleOf numbers)
 
 /-- The words of the view in a command of the oracle. -/
 def FeeView.words (v : FeeView) : List String :=
@@ -196,7 +198,7 @@ def genFeeView : Gen FeeView := do
       let numbers ← Gen.element [(1, 2, 1000000), (6, 9, 5007716), (2, 2, 3338477)]
       pure [(Activation.time (timeAt i), numbers)])]
   let config : ChainConfig := ⟨1, addressOf 0xde 0x90, activations,
-    schedules.map fun (a, numbers) => (a, scheduleOf numbers)⟩
+    schedules.map fun (a, numbers) => (none, a, scheduleOf numbers)⟩
   let blocks ← genFeeBlocks config start number time gaps
   let pending ← Gen.frequency [(2, pure none),
     (1, some <$> genFeeBlock config start (number + count) (timeAt count))]
@@ -300,7 +302,8 @@ def feeHistory (oracle : Oracle) : Property IO := propertyM do
     let view ← orFail v.view
     let text := s!"[{", ".intercalate percentiles}]"
     let ps ← orFail (Json.parse text)
-    let got := view.call "eth_feeHistory" [.str ("0x" ++ hexNat count), newestJson newest, ps]
+    let got := view.dispatchMethod "eth_feeHistory"
+      [.str ("0x" ++ hexNat count), newestJson newest, ps]
     let want ← oracle.ask (["feehistory"] ++ v.words ++ [toString count, newest, text])
     annotate s!"the reference: {want}"
     let forksOf := (v.blocks.map (·.fork)).eraseDups
