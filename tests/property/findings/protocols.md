@@ -132,7 +132,8 @@ Every property of a call draws its fork among those that have the call, and its 
 
 Each group ran as a process of its own, four at a time, from `tests/property`, as `PROTOCOLS_GROUP=<group> .lake/build/bin/protocols-property <count>`.
 A property of `real-bls` runs a quarter of the count, one of `mainnet` a twentieth, and the shuffle of a whole list a tenth.
-The scenarios ask for the minimums of their labels from a count of 100, so `confirmation` ran without them.
+In that run the scenarios asked for the minimums of their labels from a count of 100, so `confirmation` ran without them.
+They ask from a count of 1,000 since: at 100 a minimum of 10% on a share near 18% falls short by the draw in about one run of a hundred, at each fork.
 
 | Group | Count | Properties | Cases of a property | Cases | Seconds | Result |
 | --- | --- | --- | --- | --- | --- | --- |
