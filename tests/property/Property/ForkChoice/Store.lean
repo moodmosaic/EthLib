@@ -6,6 +6,7 @@ import EthLib.Consensus.Gossip.Message
 import EthLib.Consensus.WeakSubjectivity
 import EthLib.Consensus.HonestValidator
 import EthLib.Consensus.LightClient.FullNode
+import EthLib.Engine.ExecutionEngine
 
 /-!
 # The fork choice store as a state machine, against the pyspec
@@ -74,8 +75,12 @@ structure Shape where
   validators : Nat
   /-- The variant of the anchor state: unequal balances, a slashed and an inactive validator. -/
   variant : Nat
-  /-- Whether a vote may name a committee past those of its slot. -/
-  loose : Bool
+  /-- The finding of `findings/forkchoice.md` whose inputs the run keeps, or 0 for none.
+
+  A run for finding 1 keeps the votes that name a committee past those of their slot.
+
+  A run for finding 4 keeps the votes that gossip judges by another rule than the pyspec. -/
+  finding : Nat
   /-- The time since genesis, in milliseconds. -/
   timeMs : Nat
   /-- The slot of each block, by index, the anchor first. -/
@@ -193,11 +198,11 @@ def genCmd (s : Shape) : Gen Cmd :=
       Cmd.slash first second mask <$> Gen.frequency [(3, pure 0), (2, Gen.nat (.constant 1 8))])]
 
 /-- The model of a run at a fork: an anchor state of some size and variant, then commands. -/
-def model (forkName : String) (loose : Bool) : Model Shape Cmd where
+def model (forkName : String) (finding : Nat) : Model Shape Cmd where
   initState := do
     let validators ← Gen.element [32, 16, 64, 24]
     let variant ← Gen.nat (.constant 0 7)
-    pure { forkName, validators, variant, loose, timeMs := 0, slots := #[0] }
+    pure { forkName, validators, variant, finding, timeMs := 0, slots := #[0] }
   transitions := genCmd
   apply := Shape.step
   preconditions := Shape.allows
@@ -205,8 +210,10 @@ def model (forkName : String) (loose : Bool) : Model Shape Cmd where
 /-! ## The system: EthLib's store -/
 
 /-- A setup of KZG that no run reads: every block has no blob, so no proof is checked. -/
-def noSetup : Cryptography.Kzg.TrustedSetup :=
-  ⟨Vector.replicate _ default, Vector.replicate _ default, Vector.replicate _ default⟩
+def noSetup : Cryptography.Kzg.TrustedSetup where
+  g1LagrangeBrp := Vector.replicate _ default
+  g1Monomial := Vector.replicate _ default
+  g2Monomial := Vector.replicate _ default
 
 /-- What a node asks outside the chain: every payload is valid, and no block has a blob. -/
 def sources (fork : Fork) : BlockSources P fork where
@@ -343,7 +350,7 @@ structure Sut (fork : Fork) where
 /-- The store from the anchor that the oracle builds for a shape. -/
 def initSut (fork : Fork) (oracle : Oracle) (s : Shape) : IO (Sut fork) := do
   let words ← askWords oracle ["fc_init", s.forkName, toString s.validators, toString s.variant,
-    if s.loose then "1" else "0"]
+    toString s.finding]
   let [stateHex, blockHex, expected] := words
     | throw (IO.userError s!"fc_init: {words.take 1}")
   let state ← IO.ofExcept ((decodeHex (BeaconState P fork) stateHex).mapError IO.userError)
@@ -413,7 +420,8 @@ def runGossip {fork : Fork} (store : Store P fork) (seen : Seen)
   | .error e => (s!"undecoded ({e})", seen)
   | .ok message =>
     let timeMs := time.toNat!.toUInt64
-    match validateGossipMessage (C fork) .acceptAll noSetup seen store ∅ timeMs message with
+    match validateGossipMessage (C fork) .acceptAll noSetup Engine.envelopeBlockHash seen store ∅
+        timeMs message with
     | .ok (.accept, next) => ("accept", next)
     | .ok (.ignore reason, next) => (s!"ignore ({reason})", next)
     | .ok (.reject reason, next) => (s!"reject ({reason})", next)
@@ -499,9 +507,9 @@ def applySut {fork : Fork} (sut : Sut fork) (after : Shape) (cmd : Cmd) :
   pure { sut with store, seen }
 
 /-- The fork choice of EthLib agrees with the pyspec on every sequence of commands. -/
-def machine (fork : Fork) (forkName : String) (oracle : Oracle) (loose : Bool := false) :
+def machine (fork : Fork) (forkName : String) (oracle : Oracle) (finding : Nat := 0) :
     StateMachine Shape Cmd (Sut fork) IO where
-  toModel := model forkName loose
+  toModel := model forkName finding
   initSut := initSut fork oracle
   applySut := fun sut _ after cmd => applySut sut after cmd
 
