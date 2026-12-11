@@ -16,9 +16,7 @@ After every step the driver compares what the rule tracks and what it decides on
 
 That is the confirmed block, the observed checkpoints, the two heads, and the safety thresholds.
 
-EthLib's rule differs from the pinned consensus-specs in three ways that its CHANGELOG states.
-
-The oracle applies the same three changes to consensus-specs, see `protocols_forkchoice.py`.
+The reference is the rule of the pinned consensus-specs as it is.
 -/
 
 open Hedgehog Support EthLib EthLib.Base EthLib.Consensus EthLib.Serialization.Ssz
@@ -101,9 +99,19 @@ def shown {ε α : Type} (show_ : α → String) : Except ε α → String
 def flag {ε : Type} (test : Except ε Bool) : String :=
   shown (fun b => if b then "t" else "f") test
 
+/-- An optimistic store in which no payload waits for its verdict.
+
+The rule takes no block whose payload is not found valid, and the pyspec function reads no status.
+
+So the scenario runs where every payload is valid, which is what the pyspec function computes. -/
+def allVerified {fork : Fork} (store : Store P fork) : OptimisticStore P fork :=
+  { optimisticRoots := [], head := ⟨store.finalizedCheckpoint.root, .pending⟩,
+    blocks := store.blocks }
+
 /-- What the oracle writes of its own fast confirmation store. -/
 def view {fork : Fork} (store : Store P fork) (fcr : FastConfirmationStore) : String :=
   let config := C fork
+  let verified := allVerified store
   let headRoot := (·.root) <$> store.getHead config
   let withHead {α : Type} (compute : Root → Except ForkChoiceError α) :
       Except ForkChoiceError α := headRoot >>= compute
@@ -132,7 +140,7 @@ def view {fork : Fork} (store : Store P fork) (fcr : FastConfirmationStore) : St
         shown (fun (w : Gwei) => toString w)
           (withHead fun head => store.getAdversarialWeight config head state root),
         flag (withHead fun head =>
-          store.isOneConfirmed config head state (store.tallyVotes state) root)]
+          store.isOneConfirmed config verified head state (store.tallyVotes state) root)]
     | _, _ => s!"{rootHex8 root}:e:e:e"
   let words := [
     s!"c={rootHex8 fcr.confirmedRoot}",
@@ -147,7 +155,7 @@ def view {fork : Fork} (store : Store P fork) (fcr : FastConfirmationStore) : St
     "hs=" ++ shown (fun (w : Gwei) => toString w)
       (withHead (store.computeHonestFfgSupportForCurrentTarget config)),
     "sf=" ++ flag (withHead fun head =>
-      store.isConfirmedChainSafe config fcr head fcr.confirmedRoot),
+      store.isConfirmedChainSafe config verified fcr head fcr.confirmedRoot),
     "bf=" ++ flag (store.blockShouldBeFinalized config fcr.confirmedRoot),
     "st=" ++ ",".intercalate safety]
   let safe := if bellatrix : .bellatrix ≤ fork then
@@ -172,7 +180,7 @@ def runRule {fork : Fork} (sut : Sut fork) (atEpochStart : Bool) (long : Bool) :
   let [status, expected] ← ask sut ["px_confirm"] | failWith "px_confirm: a malformed answer"
   let store := sut.base.store
   let finalized := store.finalizedCheckpoint.root
-  match store.onFastConfirmation (C fork) sut.fcr with
+  match store.onFastConfirmation (C fork) (allVerified store) sut.fcr with
   | .error e =>
     label "the rule: refused"
     ensure (status == "error") s!"EthLib refuses a run of the rule that the reference accepts: {e}"
@@ -229,7 +237,7 @@ def applySut {fork : Fork} (long : Bool) (sut : Sut fork) (before after : Run) (
 def machine (fork : Fork) (forkName : String) (oracle : Oracle) (long : Bool := true) :
     StateMachine Run Step (Sut fork) IO where
   initState := do
-    let shape ← (ForkChoiceProperty.model forkName false).initState
+    let shape ← (ForkChoiceProperty.model forkName 0).initState
     pure { shape, confirmedAt := none }
   transitions := genStep
   apply := Run.step
