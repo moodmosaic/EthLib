@@ -12,6 +12,7 @@ The oracle is `oracle/rpc.py`, which loads `oracle/rpc_fees.py`, `rpc_logs.py`, 
 
 The scope is `EthLib/Execution/Rpc/`, `Network/`, `History/` and `ErrorFormat.lean`, which no earlier round tested.
 On upstream master of 2026-12-11 a run of 1,000 cases takes 51 seconds and the default of 100 cases takes 9.
+A run below 1,000 cases counts each class and asks no minimum (`Support/Coverage.lean`): at 100 cases a minimum fell short by the draw in about one run of forty, by the shares of two runs.
 Of its properties 19 pass, and the two of the group `rpc: findings` fail by design, for findings 1 and 3.
 The property of finding 2 passes since pull request #3522, and stands in the passing group.
 

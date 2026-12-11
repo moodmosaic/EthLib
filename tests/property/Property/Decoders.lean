@@ -1,5 +1,6 @@
 import Hedgehog
 import Support
+import Support.Coverage
 import Property.Decoders.Devp2p
 import Property.Decoders.Libp2p
 import Property.Decoders.Protobuf
@@ -27,12 +28,14 @@ def main (args : List String) : IO UInt32 := do
   let cases := casesOf args
   let oracle ← Oracle.start "decoders"
   let selection ← Selection.fromEnv
-  let ok ← checkGroup "decoders" (DecodersProperty.Protobuf.passing oracle cases ++
+  -- A run below 1,000 cases counts each class and asks no minimum (`Support/Coverage.lean`).
+  let ok ← checkGroup "decoders" (minimumsOfLongRuns cases
+    (DecodersProperty.Protobuf.passing oracle cases ++
     DecodersProperty.Quic.passing oracle cases ++
     DecodersProperty.Tls.passing oracle cases ++
     DecodersProperty.Libp2p.passing oracle cases ++
     DecodersProperty.Devp2p.passing oracle cases ++
-    DecodersProperty.Snappy.passing oracle cases) selection
+    DecodersProperty.Snappy.passing oracle cases)) selection
   -- Each property of this group states what EthLib does not do, and must fail.
   let found ← checkGroup "decoders: findings" (DecodersProperty.Protobuf.findings oracle cases ++
     DecodersProperty.Quic.findings oracle cases ++
