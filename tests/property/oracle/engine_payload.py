@@ -1,6 +1,6 @@
 """A model of engine_newPayload before execution, and the hash of a payload's header."""
 
-# The model is written from execution-apis at commit 3284ee8.
+# The model is written from execution-apis at commit ea956d3.
 # The files are paris.md, shanghai.md, cancun.md, prague.md, osaka.md and amsterdam.md.
 # The header is that of EIP-3675 and EIP-4399, with appended fields.
 # EIP-4895, EIP-4844, EIP-4788, EIP-7685, EIP-7928 and EIP-7843 append those fields.
@@ -60,9 +60,8 @@ def since(fork, first):
 # V1: paris.md.
 # V2: shanghai.md, and before Cancun by cancun.md.
 # V3: the time frame of Cancun, cancun.md.
-# V4: the time frame of Prague, prague.md, read with the update of amsterdam.md.
-# That update refuses Amsterdam and so leaves Osaka and its blob forks.
-# V5: the time frame of Amsterdam.
+# V4: the time frame of Prague, prague.md, and of Osaka with its blob forks, by osaka.md.
+# V5: the time frame of Amsterdam, amsterdam.md, and before Bogota by bogota.md.
 TAKES = {
     1: {"paris"},
     2: {"paris", "shapella"},
