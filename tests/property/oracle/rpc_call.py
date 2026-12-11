@@ -34,7 +34,7 @@ from ethereum_types.numeric import U64, U256, Uint
 from rpc_logs import Block
 
 CHAIN_ID = 1
-TYPE_SINCE = {0: "frontier", 1: "berlin", 2: "london", 3: "dencun", 4: "pectra"}
+TYPE_SINCE = {0: "frontier", 1: "berlin", 2: "london", 3: "dencun"}
 FIELDS = [
     "type",
     "nonce",
@@ -209,9 +209,7 @@ class Request:
         return any(x is not None for x in (self.gas_price, self.max_fee, self.priority))
 
     def kind(self):
-        """The type of the request, else the latest type whose own fields it has."""
-        if self.type is not None:
-            return self.type
+        """The latest type whose own fields the request has: `execute.yaml` ignores `type`."""
         if self.blobs is not None or self.blob_fee is not None:
             return 3
         if self.max_fee is not None or self.priority is not None:
@@ -235,10 +233,12 @@ class Call:
 
     def environment(self, state, base_fee):
         block = self.block
-        before = [Bytes32(b.hash) for b in self.blocks if b.number < block.number][-256:]
-        # A block that the node does not hold has no hash, and BLOCKHASH then gives zero.
-        missing = min(block.number, 256) - len(before)
-        before = [Bytes32(b"\x00" * 32)] * missing + before
+        # The hashes of the blocks of the node, and the parent that its lowest block names.
+        known = {b.number: b.hash for b in self.blocks}
+        known[self.blocks[0].number - 1] = self.blocks[0].parent
+        # No request here reads the hash of a block that the node knows nothing of.
+        window = range(max(0, block.number - 256), block.number)
+        before = [Bytes32(known.get(n, b"\x00" * 32)) for n in window]
         values = {
             "chain_id": U64(CHAIN_ID),
             "state": state,
@@ -283,9 +283,6 @@ class Call:
         fields["max_fee_per_gas"] = Uint(self.max_fee())
         if kind == 2:
             return tx.FeeMarketTransaction(**fields)
-        if kind == 4:
-            fields["nonce"] = U64(nonce)
-            return tx.SetCodeTransaction(authorizations=(), **fields)
         return tx.BlobTransaction(
             max_fee_per_blob_gas=U256(r.blob_fee or 0),
             blob_versioned_hashes=tuple(Bytes32(h) for h in (r.blobs or [])),
@@ -324,26 +321,28 @@ class Call:
         account = fork.state.get_account(state, sender)
         gas = self.block.gas_limit if gas is None else gas
         faults = set()
-        # The fields that the kind of the request cannot carry, and the chain.
-        if kind > 4:
-            raise RefusedError("-32602")
-        if kind <= 1 and (r.max_fee is not None or r.priority is not None):
-            faults.add("-32602")
+        # `execute.yaml`: empty blob hashes are rejected, and so is a blob fee cap without hashes.
+        # It names no code for a rejection, and its fixtures answer -32000.
+        if r.blobs == [] or (r.blob_fee is not None and r.blobs is None):
+            faults.add("-32000")
+        # `execute.yaml`: a field whose EIP is not active at the block is rejected, even when zero.
+        fee_fields = r.max_fee is not None or r.priority is not None
+        if (
+            (r.access is not None and not self.has("berlin"))
+            or (fee_fields and not self.has("london"))
+            or (r.blobs is not None and not self.has("dencun"))
+        ):
+            faults.add("-32000")
+        # EthLib's choices: a gas price beside a fee cap, another chain, a blob call that creates.
         if kind >= 2 and r.gas_price is not None:
-            faults.add("-32602")
-        if kind == 0 and r.access is not None:
-            faults.add("-32602")
-        if kind != 3 and (r.blobs is not None or r.blob_fee is not None):
             faults.add("-32602")
         if r.chain is not None and r.chain != CHAIN_ID:
             faults.add("-32602")
         if kind >= 3 and r.to is None:
             faults.add("-32602")
-        if not self.has(TYPE_SINCE[kind]):
-            faults.add("-32602")
         numbers = [gas, r.value, r.gas_price, r.max_fee, r.priority, r.blob_fee]
         if any(n is not None and n >= 2**256 for n in numbers) or self.max_fee() >= 2**256:
-            raise RefusedError("-32602")
+            raise RefusedError(",".join(sorted(faults | {"-32602"})))
         names_fee = r.names_fee()
         base_fee = self.base_fee() if names_fee else 0
         if kind >= 2 and names_fee and (r.priority or 0) > self.max_fee():
@@ -425,7 +424,7 @@ class Call:
         """What a signed transaction of the request with a gas limit does in the block."""
         r = self.request
         keys = [bytes(rpc_txs.address_of(i)) for i in range(8)]
-        if r.sender not in keys or not r.names_fee() or r.kind() == 4:
+        if r.sender not in keys or not r.names_fee():
             return "-"
         fork = self.fork
         state = make_state(fork, self.accounts)

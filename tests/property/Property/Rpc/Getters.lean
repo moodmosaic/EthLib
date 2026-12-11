@@ -3,7 +3,9 @@ import Property.Rpc.Chain
 /-!
 # The getters of a node: logs, receipts, blocks, transactions and raw forms
 
-A request is JSON text, and goes through `ChainView.call`, so the readers of its parameters run.
+A request is JSON text, and goes through `ChainView.dispatchMethod`.
+
+So the readers of its parameters run.
 
 The reference is `oracle/rpc_logs.py`, written from the schemas and the texts of execution-apis.
 
@@ -174,7 +176,7 @@ def getLogs (oracle : Oracle) : Property IO := propertyM do
     let built ← c.build oracle
     let text := resolve built filter
     let params ← orFail (Json.parse s!"[{text}]")
-    let got := built.view.call "eth_getLogs" (params.getArr?.toOption.getD #[]).toList
+    let got := built.view.dispatchMethod "eth_getLogs" (params.getArr?.toOption.getD #[]).toList
     let want ← oracle.ask (["rpc"] ++ c.words ++ ["eth_getLogs", s!"[{text}]"])
     let ended ← sameAnswer got want
     let logs := (c.blocks.map fun b => (b.txs.map (·.logs.length)).sum).sum
@@ -195,6 +197,32 @@ def getLogs (oracle : Oracle) : Property IO := propertyM do
         (filter.splitOn "\"topics\": []").length = 1)
     classify "a filter with addresses selects a log"
       (count > 0 ∧ (filter.splitOn "\"address\": [\"").length > 1)
+
+/-- Finding: a filter of more than four topic positions is answered, as the schema has it.
+
+The schema `FilterTopics` sets no bound on the positions of a filter.
+
+A log has four topics at most, so such a filter selects no log, and the model answers `[]`.
+
+EthLib refuses the filter with -32602, a choice that `Rpc/Filter.lean` writes down.
+
+So this property fails, as its group expects. -/
+def topicPositionsUnbounded (oracle : Oracle) : Property IO := propertyM do
+  let c ← forAll genChainSpec
+  let entries ← forAll (Gen.list (.constant 5 7) genTopicEntry)
+  pure do
+    let built ← c.build oracle
+    -- The range is the whole chain, so that the model refuses nothing of the filter.
+    let low := (c.blocks.head?.map (·.header.number)).getD 0
+    let head := (c.blocks.getLast?.map (·.header.number)).getD 0
+    let text := s!"\{\"topics\": [{", ".intercalate entries}], \
+      \"fromBlock\": {quantityText low}, \"toBlock\": {quantityText head}}"
+    annotate s!"the filter: {text}"
+    let params ← orFail (Json.parse s!"[{text}]")
+    let got := built.view.dispatchMethod "eth_getLogs" (params.getArr?.toOption.getD #[]).toList
+    -- The command `schemalogs` of the oracle reads the filter with no bound on its positions.
+    let want ← oracle.ask (["schemalogs"] ++ c.words ++ [text])
+    let _ ← sameAnswer got want
 
 /-! ## Receipts, blocks, transactions and raw forms -/
 
@@ -244,7 +272,7 @@ def getters (oracle : Oracle) : Property IO := propertyM do
     let built ← c.build oracle
     let text := resolve built params
     let json ← orFail (Json.parse text)
-    let got := built.view.call method (json.getArr?.toOption.getD #[]).toList
+    let got := built.view.dispatchMethod method (json.getArr?.toOption.getD #[]).toList
     let want ← oracle.ask (["rpc"] ++ c.words ++ [method, text])
     let ended ← sameAnswer got want
     let found := ended = "ok" ∧ want ≠ "null"
