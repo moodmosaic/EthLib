@@ -1,4 +1,4 @@
-"""The reference of the EVM at Glamsterdam: the branch `forks/amsterdam` of EELS."""
+"""The reference of the EVM at Glamsterdam: the branch of EELS that holds the fork `amsterdam`."""
 
 # No release has this fork, so the branch is installed apart from the released package.
 # It is installed at the commit that `requirements-evm.txt` names:

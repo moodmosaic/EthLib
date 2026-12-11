@@ -105,9 +105,9 @@ def gasCostsOf (fork : Fork) : List (String × Nat) :=
   let blob : List (String × Nat) :=
     if h : .dencun ≤ fork then
       let schedule := BlobBaseFee.blobSchedule fork h
-      [("BLOB_SCHEDULE_TARGET", schedule.target), ("BLOB_SCHEDULE_MAX", schedule.max),
+      [("BLOB_SCHEDULE_TARGET", schedule.target.toNat), ("BLOB_SCHEDULE_MAX", schedule.max.toNat),
         ("BLOB_BASE_FEE_UPDATE_FRACTION", schedule.baseFeeUpdateFraction),
-        ("BLOB_TARGET_GAS_PER_BLOCK", BlobBaseFee.GAS_PER_BLOB * schedule.target)]
+        ("BLOB_TARGET_GAS_PER_BLOCK", BlobBaseFee.GAS_PER_BLOB * schedule.target.toNat)]
     else []
   open GasCosts in
   blob ++ [
