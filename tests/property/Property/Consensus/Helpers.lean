@@ -67,9 +67,9 @@ def accessors : List Call := [
   plain "get_total_active_balance" allForks fun _ s =>
     .ofValue showNumber (getTotalActiveBalance s),
   plain "get_validator_churn_limit" allForks fun _ s =>
-    .value (showNumber (getValidatorChurnLimit Config.minimal s)),
+    .ofValue showNumber (getValidatorChurnLimit Config.minimal s),
   plain "get_validator_activation_churn_limit" (forksFrom .dencun) fun _ s =>
-    .value (showNumber (getValidatorActivationChurnLimit Config.minimal s)),
+    .ofValue showNumber (getValidatorActivationChurnLimit Config.minimal s),
   plain "get_balance_churn_limit" (forksFrom .pectra) fun _ s =>
     .ofValue showNumber (getBalanceChurnLimit Config.minimal s),
   plain "get_activation_exit_churn_limit" (forksFrom .pectra) fun _ s =>
