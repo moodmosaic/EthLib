@@ -23,10 +23,13 @@ def emptyRootHex : String := "56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001
 /-- The hash of the empty code. -/
 def emptyCodeHex : String := "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
 
-/-- An account as snap sends it and as the state trie holds it. -/
+/-- An account as snap sends it and as the state trie holds it, each an RLP list. -/
 structure SlimPair where
-  slim : ByteArray
-  full : ByteArray
+  slim : Item
+  full : Item
+
+/-- The encoding of an item, which is the text that the oracle takes for it. -/
+def itemBytes (item : Item) : ByteArray := (encode item).toOption.getD .empty
 
 /-- An account in both forms: an absent root or code hash is the empty string in the slim one. -/
 def genSlimPair : Gen SlimPair := do
@@ -37,7 +40,7 @@ def genSlimPair : Gen SlimPair := do
   let item (slim : Bool) : Item := .list [numberItem nonce, numberItem balance,
     .bytes (root.getD (if slim then .empty else (unhex? emptyRootHex).getD .empty)),
     .bytes (code.getD (if slim then .empty else (unhex? emptyCodeHex).getD .empty))]
-  pure ⟨(encode (item true)).toOption.getD .empty, (encode (item false)).toOption.getD .empty⟩
+  pure ⟨item true, item false⟩
 
 /-- The walk of a node over the accounts of a trie. -/
 structure Walk where
@@ -74,7 +77,7 @@ def walkModel : Model Walk Step where
     let pairs ← Gen.list (.singleton sorted.length) genSlimPair
     pure ⟨sorted.zip pairs, 0, 0⟩
   transitions _ := Gen.frequency [(3, Step.ask <$> Gen.nat (.constant 1 5)),
-    (1, Gen.zipWith Step.changed (Gen.nat (.constant 1 5)) (Gen.nat (.constant 0 3)))]
+    (1, Gen.zipWith Step.changed (Gen.nat (.constant 1 5)) (Gen.nat (.constant 0 4)))]
   apply w
     | .ask count =>
       match (w.range count).getLast? with
@@ -84,7 +87,8 @@ def walkModel : Model Walk Step where
 
 /-- The accounts of a trie in the text form of the oracle, each with its value in the trie. -/
 def Walk.text (w : Walk) : String :=
-  joined "," (w.entries.map fun (key, pair) => s!"{hexVec (word32 key)}={hex pair.full}")
+  joined "," (w.entries.map fun (key, pair) =>
+    s!"{hexVec (word32 key)}={hex (itemBytes pair.full)}")
 
 /-- The walk on EthLib's check, with the oracle as the peer.
 
@@ -93,6 +97,8 @@ A range is cut by py-trie from where the model says the walk is, before the step
 The check must accept it, and say whether the trie holds more.
 
 A changed range is one account less, or an account with another body or another key.
+
+It is also an account whose body is a byte string that holds its slim form.
 
 The check must refuse it. -/
 def walkMachine (oracle : Oracle) : StateMachine Walk Step Oracle IO where
@@ -109,8 +115,8 @@ def walkMachine (oracle : Oracle) : StateMachine Walk Step Oracle IO where
     let keys := if fields[1]! = "-" then [] else
       (fields[1]!.splitOn ",").filterMap fun entry => vector? 32 ((entry.splitOn "=").head!)
     let proof := if fields[2]! = "-" then [] else (fields[2]!.splitOn ",").filterMap unhex?
-    -- What snap sends for each account is its slim form.
-    let entries : List RangeEntry := keys.filterMap fun key =>
+    -- What snap sends for each account is its slim form, a list inside the entry.
+    let entries : List (RangeEntry Item) := keys.filterMap fun key =>
       (before.entries.find? fun e => word32 e.1 = key).map fun e => ⟨key, e.2.slim⟩
     let expected := before.range count
     entries.length === expected.length
@@ -129,14 +135,14 @@ def walkMachine (oracle : Oracle) : StateMachine Walk Step Oracle IO where
           (!more ∧ after.received = before.entries.length ∧ before.received > 0)
       | .error e => failWith s!"EthLib refuses a true range: {reprStr e}"
     | .changed _ kind =>
-      let other : RangeEntry → RangeEntry := fun e =>
-        ⟨e.hash, (encode (.list [numberItem 77, numberItem 1, .bytes .empty, .bytes .empty])
-          ).toOption.getD .empty⟩
-      let changed : Option (List RangeEntry) := match kind, entries with
+      let other : RangeEntry Item → RangeEntry Item := fun e =>
+        ⟨e.hash, .list [numberItem 77, numberItem 1, .bytes .empty, .bytes .empty]⟩
+      let changed : Option (List (RangeEntry Item)) := match kind, entries with
         | 0, _ :: rest => some rest
         | 1, a :: _ :: c :: rest => some (a :: c :: rest)
         | 2, a :: rest => some (other a :: rest)
-        | 3, a :: rest => some (⟨word32 ((bytesToNat a.hash.toList) + 1), a.data⟩ :: rest)
+        | 3, a :: rest => some (⟨word32 ((ByteOrder.ofBE a.hash.toList) + 1), a.data⟩ :: rest)
+        | 4, a :: rest => some (⟨a.hash, .bytes (itemBytes a.data)⟩ :: rest)
         | _, _ => none
       match changed with
       | none => pure ()
@@ -151,18 +157,22 @@ def walkMachine (oracle : Oracle) : StateMachine Walk Step Oracle IO where
 
 /-- The value of an account in the state trie, from its slim form, is the one of the model.
 
-A body that is not the slim form itself has none: another encoding, or a root written out. -/
+A body that is not the slim form itself has none: another encoding, or a root written out.
+
+Neither has a byte string that holds the slim form, which is the body as `snap.md` types it. -/
 def slimAccountValue (oracle : Oracle) : Property IO := propertyM do
-  let pair ← forAllWith (fun p => hex p.slim) genSlimPair
-  let body ← forAllWith hex (Gen.frequency [(3, pure pair.slim), (1, pure pair.full),
-    (1, (fun item => (encode item).toOption.getD .empty) <$> genOffShape
-      (.group [.scalar 0, .scalar 256, .bytes, .bytes])),
-    (1, (fun item => (encode item).toOption.getD .empty) <$> genShape
-      (.group [.scalar 0, .scalar 256, .fixed 32, .fixed 32])),
-    (1, genBytes (.linear 0 6))])
+  let pair ← forAllWith (fun p => showItem p.slim) genSlimPair
+  let body ← forAllWith showItem (Gen.frequency [(3, pure pair.slim), (1, pure pair.full),
+    (1, genOffShape (.group [.scalar 0, .scalar 256, .bytes, .bytes])),
+    (1, genShape (.group [.scalar 0, .scalar 256, .fixed 32, .fixed 32])),
+    (1, pure (.bytes (itemBytes pair.slim))),
+    (1, Item.bytes <$> genBytes (.linear 0 6))])
   pure do
-    let want ← oracle.ask ["slim", hex body]
+    -- The oracle reads the body from its encoding, so a byte string stays a byte string.
+    let want ← oracle.ask ["slim", hex (itemBytes body)]
     annotate s!"the reference: {want}"
+    classify "the body is a byte string that holds the slim form"
+      (body == .bytes (itemBytes pair.slim))
     match fullAccount body with
     | some value =>
       hex value === want
@@ -175,9 +185,10 @@ def slimAccountValue (oracle : Oracle) : Property IO := propertyM do
 
 go-ethereum, Besu and reth write the slim account as a list inside the entry.
 
-`snap.md` writes a byte string that holds that list, and EthLib reads that form alone.
+`snap.md` writes a byte string that holds that list, and a message in that form is read too.
 
-So the first check passes and the second fails: see the findings. -/
+EthLib read that form alone until pull request #3522, so the second check failed: see the findings.
+-/
 def nestedAccountBody : Property IO := pureIO do
   let hash ← forAllWith hex (genBytesN 32)
   let nonce ← forAllWith showItem (genShape (.scalar 64))
@@ -188,7 +199,7 @@ def nestedAccountBody : Property IO := pureIO do
     match encode message with
     | .ok data => (SnapMessage.decode .snap1 0x01 data).isOk
     | .error _ => false
-  ensure (read (.bytes ((encode body).toOption.getD .empty))) "the body as a byte string is refused"
+  ensure (read (.bytes (itemBytes body))) "the body as a byte string is refused"
   ensure (read body) "the body as a nested list is refused"
 
 end RpcProperty

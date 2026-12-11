@@ -98,13 +98,6 @@ def start(item):
     return scalar(64)(item)
 
 
-def cells(item):
-    """The bitmap of an announcement: 16 bytes, or none when no blob transaction is announced."""
-    if item == b"":
-        return "_"
-    return fixed(16)(item)
-
-
 P = scalar()
 ID = scalar(64)
 HASH = fixed(32)
@@ -112,7 +105,8 @@ FORK_ID = group(fixed(4), scalar(64))
 
 
 def announcement(version):
-    readers = [string, listed(P), listed(HASH)] + ([cells] if version >= 72 else [])
+    # EIP-8070: the bitmap of eth/72 is 16 bytes, also when no blob transaction is announced.
+    readers = [string, listed(P), listed(HASH)] + ([fixed(16)] if version >= 72 else [])
 
     def read(item):
         text = group(*readers)(item)
@@ -158,9 +152,13 @@ def eth_reader(version, ident):
 
 def snap_reader(version, ident):
     entry = group(HASH, string)
+    # `caps/snap.md` types the body of an account `B`, and clients nest the slim account as a list.
+    # go-ethereum reads the body as a raw value of either kind, so the reader takes any item.
+    # Whether the item is an account is the answer of `slim`.
+    account = group(HASH, whole)
     table = {
         0x00: group(ID, HASH, HASH, HASH, P),
-        0x01: group(ID, listed(entry), listed(string)),
+        0x01: group(ID, listed(account), listed(string)),
         0x02: group(ID, HASH, listed(HASH), string, string, P),
         0x03: group(ID, listed(listed(entry)), listed(string)),
         0x04: group(ID, listed(HASH), P),

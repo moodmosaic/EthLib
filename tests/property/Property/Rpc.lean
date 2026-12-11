@@ -40,6 +40,8 @@ def main (args : List String) : IO UInt32 := do
     ("eth: headers answer a GetBlockHeaders", (headersAnswer oracle).withTests cases),
     ("eth: transactions answer a GetPooledTransactions", (pooledAnswer oracle).withTests cases),
     ("snap: the value of a slim account", (slimAccountValue oracle).withTests cases),
+    ("snap: an AccountRange with a nested account body is read",
+      nestedAccountBody.withTests cases),
     ("state machine: the walk of snap over account ranges",
       ((walkMachine oracle).property (.linear 1 12)).withTests cases),
     ("scenario: a node under commands answers as the model", nodeScenario oracle (cases / 2)),
@@ -51,7 +53,7 @@ def main (args : List String) : IO UInt32 := do
   let found ← checkGroup "rpc: findings" [
     ("finding: a precompile that lacks gas gets code 801",
       (precompileLacksGas oracle).withTests cases),
-    ("finding: an AccountRange with a nested account body is read",
-      nestedAccountBody.withTests cases)]
+    ("finding: a filter of more than four topic positions is answered",
+      (topicPositionsUnbounded oracle).withTests cases)]
     (← Selection.fromEnv) (mustFail := true)
   pure (if ok && found then 0 else 1)
