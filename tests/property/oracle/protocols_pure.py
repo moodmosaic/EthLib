@@ -80,10 +80,24 @@ def time(slots, lookahead, period, duration, name, a, b):
         spec.config = config
 
 
-def requests(fork, preset, items):
+# From Gloas the pinned text gives the lists of requests no limit, and checks their counts later.
+# consensus-specs#5642 gives four of them a limit that decoding enforces.
+# That change came after the pinned release, and EthLib follows it, as does this reference.
+LIMITS = {
+    "withdrawals": "MAX_WITHDRAWAL_REQUESTS_PER_PAYLOAD",
+    "consolidations": "MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD",
+    "builder_deposits": "MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD",
+    "builder_exits": "MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD",
+}
+
+
+def requests(fork, preset, items, limited=True):
     spec = presets.spec_of(fork, preset)
     try:
         made = spec.get_execution_requests([bytes.fromhex(i) if i != "-" else b"" for i in items])
+        if limited and fork in ("gloas", "heze"):
+            for field, limit in LIMITS.items():
+                assert len(getattr(made, field)) <= getattr(spec, limit)
         return bytes(made.hash_tree_root()).hex()
     except Exception:
         return "error"
@@ -93,6 +107,9 @@ def answer(words):
     match words:
         case ["pp_requests", fork, preset, *items]:
             return requests(fork, preset, items)
+        case ["pp_requests_pinned", fork, preset, *items]:
+            # The pinned function as it is, for the findings group.
+            return requests(fork, preset, items, limited=False)
         case ["pp_shuffle", rounds, count, seed, indices]:
             wanted = [int(i) for i in indices.split(",")] if indices != "-" else []
             return shuffle(int(rounds), int(count), bytes.fromhex(seed), wanted)
