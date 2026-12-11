@@ -141,12 +141,12 @@ def progressiveLimit : Property IO := pureIO do
   value.fits bound === within
   if within then
     encodedText bound value === encodedText free value
-    let bytes := (serialize free value).toOption.getD #[]
+    let bytes := (serialize free value).toOption.getD .empty
     (deserialize bound bytes).toOption.map valueText === some (valueText value)
   else
     ensure (serialize bound value).toOption.isNone "a value over the limit was written"
     ensure (hashTreeRoot bound value).toOption.isNone "a value over the limit has a root"
-    let bytes := (serialize free value).toOption.getD #[]
+    let bytes := (serialize free value).toOption.getD .empty
     ensure (deserialize bound bytes).toOption.isNone "bytes over the limit were read"
 
 /-! ## Limits far above the data -/
@@ -195,7 +195,7 @@ def tallLists (oracle : Oracle) : Property IO := propertyM do
     encodedText shape value === (← oracle.ask ["sszenc", typeText shape, valueText value])
     let expected ← oracle.ask ["ssznode", typeText shape, valueText value, toString index]
     match Ssz.nodeRoot shape value index with
-    | .ok node => hex ⟨node⟩ === expected
+    | .ok node => hex node === expected
     | .error e =>
       annotate s!"the specification: {expected}"
       refusal e === faultOf expected
@@ -231,10 +231,10 @@ def multiproofOfValue (oracle : Oracle) : Property IO := propertyM do
         (if proof.length == 0 then "0" else if proof.length ≤ 4 then "1 to 4"
           else if proof.length ≤ 12 then "5 to 12" else "13 or more")
       (Ssz.verifyMerkleMultiproof leaves proof indices root).toOption === some true
-      hex ⟨root⟩ === (← oracle.ask ["multiroot", nodesText leaves, nodesText proof,
+      hex root === (← oracle.ask ["multiroot", nodesText leaves, nodesText proof,
           toString indices])
       -- Another leaf at the first index does not verify.
-      let other := leaves.set 0 ((leaves.headD #[]).modify 0 (· + 1))
+      let other := leaves.set 0 ⟨(leaves.headD .empty).data.modify 0 (· + 1)⟩
       (Ssz.verifyMerkleMultiproof other proof indices root).toOption === some false
     | .ok _, .error e, .ok _ =>
       -- Every node exists, so only a request with relatives, or of the root, is refused.
@@ -304,8 +304,8 @@ open Ssz in
 - A list of an element over its limit, a vector of an element fewer.
 - A union with a selector it lacks, with no data, or with no member at all. -/
 partial def genDocumentFault (depth : Nat) (shape : Desc) (value : Value) : Gen Lean.Json :=
-  let valid := (jsonOf shape .opaque value).toOption.getD .null
-  let bytes : ByteArray := ⟨(serialize shape value).toOption.getD #[]⟩
+  let valid := (jsonOf shape .unmarked value).toOption.getD .null
+  let bytes : ByteArray := (serialize shape value).toOption.getD .empty
   let hexDocument (data : ByteArray) : Lean.Json := .str ("0x" ++ hexOf data.data)
   let here : Gen Lean.Json :=
     match shape, value with
@@ -378,13 +378,13 @@ So none of these documents is read as a value that the specification does not al
 - A document with an element of another kind. -/
 def sszJsonNear (oracle : Oracle) : Property IO := propertyM do
   let (shape, value) ← forAllWith typedText genTyped
-  let valid := (Ssz.jsonOf shape .opaque value).toOption.getD .null
+  let valid := (Ssz.jsonOf shape .unmarked value).toOption.getD .null
   let document ← forAllWith (·.compress) (Gen.frequency [(3, genJsonNear valid),
     (4, genDocumentFault 3 shape value)])
   pure do
     let cited ← oracle.ask ["sszjsonread", typeText shape, document.compress]
     annotate s!"the specification: {cited}"
-    let mine := Ssz.valueOf shape .opaque document
+    let mine := Ssz.valueOf shape .unmarked document
     labelOutcome jsonReasons mine
     classify "the document of the value, unchanged" (document.compress == valid.compress)
     classifyOne "against the specification" ["both read", "both refuse",
@@ -393,7 +393,7 @@ def sszJsonNear (oracle : Oracle) : Property IO := propertyM do
         | true, _ => "both read"
         | false, true => "both refuse"
         | false, false => "EthLib refuses what the specification reads")
-    match Ssz.valueOf shape .opaque document with
+    match Ssz.valueOf shape .unmarked document with
     | .error e =>
       -- The specification's reader also takes hex without its marker and other loose spellings.
       --
@@ -405,13 +405,13 @@ def sszJsonNear (oracle : Oracle) : Property IO := propertyM do
     | .ok read =>
       annotate s!"EthLib read {valueText read}"
       ensure (read.fits shape) "a value that does not fit was read"
-      (Ssz.serialize shape read).toOption.map (hex ⟨·⟩) === some cited
+      (Ssz.serialize shape read).toOption.map hex === some cited
 
 /-- The document of a value is the one the cited specification writes. -/
 def sszJsonCited (oracle : Oracle) : Property IO := propertyM do
   let (shape, value) ← forAllWith typedText genTyped
   pure do
-    match Ssz.jsonOf shape .opaque value with
+    match Ssz.jsonOf shape .unmarked value with
     | .ok document =>
       (← oracle.ask ["sszjson", typeText shape, valueText value, document.compress]) === "ok"
     | .error e => failWith s!"no document: {repr e}"
@@ -426,7 +426,7 @@ def genAliased : Gen (Desc × Spelling × String) := do
     (.list (.uint 1) n, .plain [.byte], s!"[\"list\",[\"byte\"],{n}]"),
     (.progressiveList (.uint 1) none, .plain [.byte], "[\"plist\",[\"byte\"]]"),
     (.container ["a", "b", "c"] [.uint 1, .vector (.uint 1) 2, .uint 1],
-      .plain [.byte, .plain [.byte], .opaque],
+      .plain [.byte, .plain [.byte], .unmarked],
       "[\"cont\",[\"a\",\"b\",\"c\"],[[\"byte\"],[\"vec\",[\"byte\"],2],[\"uint\",1]]]"),
     (.list (.vector (.uint 1) 2) 3, .plain [.plain [.byte]],
       "[\"list\",[\"vec\",[\"byte\"],2],3]"),

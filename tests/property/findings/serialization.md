@@ -10,10 +10,14 @@ The last full run of the first two rounds was at 1,000 cases: every property bel
 Round 3 measured what those runs reached, and added to them: see "Round 3: the coverage audit" at the end.
 A state machine ran 200 sequences (a fifth of the cases), and the madhouse scenarios 1,000.
 
+The driver was last run on upstream master of 2026-12-11, at 100 cases: 100 properties pass and the one of the group `serialization: findings` fails, as it must, with the exit code 0 in 82 seconds.
+"After the rebase of 2026-12-11" at the end says what changed in the driver for that tree.
+
 ## References
 
-- SSZ: the Python of [`ethereum/ssz-specs`](https://github.com/ethereum/ssz-specs) at the revision that `oracle/requirements-serialization.txt` names, the head of the repository on 2026-11-19.
-  `EthLib/Serialization/Ssz.lean` names the repository as its source without a revision, and `tests/sources.toml` pins its release v0.1.0, an earlier one.
+- SSZ: the Python of [`ethereum/ssz-specs`](https://github.com/ethereum/ssz-specs) at the revision that `oracle/requirements-serialization.txt` names: its release v0.2.0, which `tests/sources.toml` pins.
+  The first three rounds ran on the head of the repository on 2026-11-19, three commits before that release, when `tests/sources.toml` pinned v0.1.0.
+  `EthLib/Serialization/Ssz.lean` names the repository as its source without a revision.
 - SSZ, second: `eth-remerkleable` 0.1.31, which knows the progressive shapes and the compatible union.
 - SSZ nodes: a tree written in the oracle from the text of the specification, which must agree with both.
 - Merkle proofs: the functions of `consensus-specs` `ssz/merkle-proofs.md`, as written there, and those of `ssz-specs`.
@@ -64,7 +68,7 @@ In the first two rounds: In the first two rounds: In the first two rounds: In th
 | DER integers are minimal | `Der.exact`, `integer`, `natural` | the model | 1,000 | pass |
 | DER signatures read as the reference reads them | `Der.exact`, `children`, `natural` | `cryptography` `decode_dss_signature` | 1,000 | pass |
 | DER values are valid as X.690 says | `Der.validate`, `boolean`, `oid`, `validBits`, `fixedString` | the model | 1,000 | pass |
-| JSON-RPC readers accept the patterns of the schema | `bytes`, `fixed`, `address`, `uint`, `uint64`, `quantity` | `re` on `base-types.yaml` | 1,000 | pass |
+| JSON-RPC readers accept the patterns of the schema | `bytes`, `fixedBytes`, `address`, `uint`, `uint64`, `quantity` | `re` on `base-types.yaml` | 1,000 | pass |
 | JSON-RPC writers write the patterns | `quantityJson`, `dataJson` | the same | 1,000 | pass |
 | JSON-RPC integers are the integral numbers | `integer` behind `Json.parse` | `decimal.Decimal` | 1,000 | pass |
 | JSON-RPC error objects read back | `rpcErrorJson`, `rpcErrorOfJson` | round trip and rule | 1,000 | pass |
@@ -94,7 +98,7 @@ The three notes below are differences from another text, each stated by a docstr
 - What decides it: `src/ssz/byte_arrays.py` says `"0x0102"  hex digits, the prefix optional`, while the vector format of the same repository (`packages/testing/src/ssz_testing/json_mapping.py`) lists `HEX_PREFIX = "a hex byte string opens with 0x"` among the faults a reader must refuse with.
   EthLib's docstring says the same: "Every hex string the mapping writes carries the marker, so one without it is refused."
   So the code follows the vectors, not the lenient constructor.
-- To see it: `printf 'sszjsonread\t["blist",4]\t"0102"\n' | .venv/bin/python -I oracle/serialization.py` answers `0102`, and `Ssz.valueOf (.byteList 4) .opaque (.str "0102")` is an error.
+- To see it: `printf 'sszjsonread\t["blist",4]\t"0102"\n' | .venv/bin/python -I oracle/serialization.py` answers `0102`, and `Ssz.valueOf (.byteList 4) .unmarked (.str "0102")` is an error.
 - The property therefore checks one way only: what EthLib reads, the specification reads as the same value.
   I did not classify every document that the specification reads and EthLib refuses; the missing marker is the one class I saw.
 
@@ -278,7 +282,7 @@ The driver now counts 1,486 classes in 101 properties, and 128 are under 3%; the
 The share of a class that the code cannot reach is not a gap, and such classes were taken out of the lists as they were found:
 
 - `TRUNCATED` of the SSZ decoder: `deserialize` checks the size of a struct before it reads its fixed part.
-  The two readers that give it (`readSlots`, `readByteSlots`) now have a property that calls them directly.
+  The reader that gives it (`readSlots`) now has a property that calls it directly; `readByteSlots`, which gave it too, left EthLib in pull request #4560.
 - A proof that ends at the root or under a mixed-in word, a byte array "compatible, not the same" with another byte array, a tag 4 that is not valid, a `value` or `trailing` verdict of `Der.read`.
 - The reasons that a typed container cannot give: each typed property lists those that the parts of its type can give (`reachableReasons` in `Near.lean`), and the decoder property checks that no refusal is outside that list.
 
@@ -341,17 +345,17 @@ Their references are in `oracle/serialization_params.py`, written from the texts
 | `Rlp.lengthPrefix kind length` | both kinds; a length in the first byte, on 1 to 8 bytes, and `2 ^ 64` or more, which has no prefix | RLP prefixes of every length |
 | `Rlp.readPrefix input first pos stop` | the four forms of the first byte; a length on 1 to 8 bytes; bytes missing, a leading zero, a length below 56 | RLP reads a length on every count of bytes |
 | `Rlp.decodeItem input pos stop`, `decodeItems`, `decodeItemsFrom` | a position past the start, a stop before the end, each refusal | RLP reads an item between every two positions; the stream machine |
-| `Rlp.bigEndian n`, `bigEndianAux`, `ofBigEndian`, `readBigEndian input pos k acc` | numbers of 0 to 75 bytes; a value before the digits; a position inside other bytes | RLP numbers of every size in base 256 |
+| `Rlp.bigEndian n`, `Base.ByteOrder.ofBE`, `readBigEndian input pos k acc` | numbers of 0 to 75 bytes; a value before the digits; a position inside other bytes | RLP numbers of every size in base 256 |
 | `Rlp.encode`, `encodeBytes`, `joinEncodings` | each class of string and of list payload, five levels | RLP encodes as the reference |
 | `Item.toScalar`, `decodeScalar` | a list, a leading zero, 0, numbers up to 65,535 bytes | RLP scalars are canonical |
 | `Item.toScalarBelow bits`; `Codec` of `Nat`, `U256`, `UInt64`, `UInt32`, `UInt16`, `UInt8`, `Bool` | every count of bits from 0 to 300, at `2 ^ bits - 1`, `2 ^ bits` and around | RLP scalars below every power of two |
 | `Codec (Vector UInt8 n)`, `Codec (Option α)`, `Codec ByteArray`, `Codec Item`, `Codec (List α)` | every length from 0 to 64; a list in the place of bytes | typed RLP: byte strings of every length, fields of every fork |
 | `Item.fields count`, `Item.readField count`, `Item.field index` | counts 0 to 6; the index of a field that holds no value | the same |
 | `Item.ofSince`, `Item.sinceCount f fork`, `Item.readSince` | every pair of the 29 forks | the same |
-| `Ssz.uintBytes width n`, `readUint data start width`, `uintFits`; `serialize`, `deserialize`, `hashTreeRoot` at `.uint width`; `SszType.encodeUint`, `decodeUint`, `ofUint`, `pushUintBytes`, `readUintBytes` | every width from 0 to 70 bytes, not the six that name a type only; a start inside other bytes; a value that does not fit | SSZ integers of every width |
+| `Ssz.uintBytes width n`, `readUint data start width`, `uintFits`; `serialize`, `deserialize`, `hashTreeRoot` at `.uint width`; `SszType.encodeUint`, `decodeUint`, `ofUint` | every width from 0 to 70 bytes, not the six that name a type only; a start inside other bytes; a value that does not fit | SSZ integers of every width |
 | `packBits`, `packByte`, `packBitsDelimited`, `unpackBits`, `unpackDelimited`, `highestBit` | 0, 1, 7, 8, 9, 255, 256, 257 bits and any count up to 22,271; a delimiter at each bit of a byte | SSZ serializes and roots; SSZ deserializes; typed SSZ: collections |
 | `serialize`, `deserialize`, `assemble`, `headOf`, `bodiesOf`, `vectorSlices`, `listSlices`, `structSlots`, `structBodies`, `unpackDelimited`, `deserializeOption` | each of the 13 constructors, at the root and nested; fixed and variable parts; each of the 17 refusals that `deserialize` reaches | SSZ serializes and roots; SSZ deserializes |
-| `readSlots fields data position`, `readByteSlots`, `structBudget fields scope`, `offsetSpans offsets scope` | any position; bytes that end inside the fixed part (`TRUNCATED`, which `deserialize` never meets); offsets in order, back, past the end | SSZ slots and spans of every layout |
+| `readSlots fields data position`, `structBudget fields scope`, `offsetSpans offsets scope` | any position; bytes that end inside the fixed part (`TRUNCATED`, which `deserialize` never meets); offsets in order, back, past the end | SSZ slots and spans of every layout |
 | `depthFor`, `nextPow2`, `lengthWord count`, `activeFieldsWord active` | counts up to `2 ^ 256`; layouts of 0 to 256 positions | SSZ zero subtrees of every depth |
 | `zeroSubtree depth`, `zeroRoots`, `zeroRoot`, `zeroRootM` | every depth from 0 to 100: in the table, 64 (its last entry), 65 and more (folded) | SSZ zero subtrees of every depth |
 | `Hasher`, `Hasher.ofHash hash`, `sha256Hasher`, `combineM hash`, `subtreeAtM hasher chunks depth start`, `merkleizeBoundedUncheckedM hasher chunks limit` | four hashers (the table of SHA-256, SHA-256 folded, SHA-256 twice, a toy hash); no limit, under the count, the count, a power of two up to `2 ^ 80`, one over | SSZ merkleizes under every capacity and hasher |
@@ -382,7 +386,7 @@ Their references are in `oracle/serialization_params.py`, written from the texts
 | `Der.fixedString width bytes`, `unicodeScalar n` | code points on 1 to 5 octets | DER validates a value of every tag |
 | `E2store.encodeHeader type length`, `readHeader bytes offset`, `decodeFrom bytes offset acc`, `recordStarts pos` | every type; a length on each of its four bytes, up to `2 ^ 32 - 1`; an offset past the start; each reserved byte | e2store headers of every type and length |
 | `E2store.readIndex`, `readInt64 data pos` | 0 to 5 entries; offsets at the ends of 64 bits; a count that is wrong, or huge | e2store index records of every count |
-| `JsonRpc.fixed what n upper`, `bytesOf what upper`, `hexValue upper c`, `bytesMax what n` | every count of bytes from 0 to 96; both cases of the digits | JSON-RPC readers at every width |
+| `JsonRpc.fixedBytes what n upper`, `bytesOf what upper`, `asciiHexValue upper c`, `bytesMax what n` | every count of bytes from 0 to 96; both cases of the digits | JSON-RPC readers at every width |
 | `JsonRpc.quantity what bits`, `uint` | every count of bits from 0 to 300, at `2 ^ bits - 1`, `2 ^ bits` and around; a leading zero | the same |
 | `JsonRpc.array`, `paramsArray`, `nullable`, `fields`, `hasExactly`, `hasOnly`, `field`, `bool`, `string`, `listJson`, `optionJson`, `integer` | each kind of JSON value; members that are null; a number of any mantissa and exponent | JSON-RPC readers of every structure |
 
@@ -390,6 +394,10 @@ The model of an integer of any width was held once to `ssz-specs` at its release
 The script is not part of the driver, since the driver runs on the head, which takes six widths.
 
 ### The reference of SSZ: the head and the pinned release
+
+Since this section was written, pull request #5444 moved the pin of `tests/sources.toml` to the release v0.2.0, and the driver runs on it.
+That release is three commits after the head compared here, and `src/` differs in two files, by three comments for the type checker and one constructor call.
+What follows is the comparison as it was made, when the pin was v0.1.0.
 
 `pip freeze` in `tests/property/.venv` shows `eth-ssz-specs` installed from the Git revision that `oracle/requirements-serialization.txt` names.
 That revision is the head of the repository, 114 commits after the release v0.1.0 that `tests/sources.toml` pins.
@@ -415,7 +423,7 @@ It is not a finding against EthLib; it does say that `tests/sources.toml` pins a
 
 No BUG.
 
-#### DOC: an error that nothing raises, with the bound of the pinned release in its docstring
+#### DOC: an error that nothing raises, with the bound of the release v0.1.0 in its docstring
 
 - Definition: `Err.zeroTreeWidth`, `EthLib/Serialization/Ssz/Error.lean:111`.
 - Its docstring: "A zero subtree asked for at a width that is no power of two, or past the table."
@@ -437,7 +445,10 @@ No BUG.
 
   The same command on an interpreter with the release v0.1.0 answers "a zero subtree spans a power of two up to 2**64 leaves".
 
-#### DOC: `tests/sources.toml` pins a release that the code has left
+#### DOC (FIXED): `tests/sources.toml` pins a release that the code has left
+
+Pull request #5444 moved the pin to the release v0.2.0, which has the five behaviours of the head in the table above.
+What follows is the finding as it was made.
 
 - The table of the section above: five behaviours where EthLib is the head and not the release v0.1.0.
 - What would decide it: the revision that `EthLib/Serialization/Ssz.lean` means by "the SSZ specification in `ethereum/ssz-specs`"; it names none.
@@ -2599,3 +2610,25 @@ It names no class.
 **OPEN: a branch longer than its depth is valid as phase0 says** (1 cases, failed).
 
 It names no class.
+
+## After the rebase of 2026-12-11
+
+The branch was rebased on upstream master of 2026-12-11, 1,831 commits after its previous base.
+No property was removed, and no property found a place where EthLib computes another value than its reference.
+
+What changed in the driver, each with the pull request that changed EthLib:
+
+- SSZ bytes are a `ByteArray` (#4560): the generators, the printers and the comparisons of roots and nodes hold byte arrays.
+- A step of a path into a struct names its field (`PathStep.field`, #5515), and a position on a struct names the field whose name spells that number.
+  The generator of paths draws a field by its name, a name the struct lacks, or a position, and the oracle resolves a name as `ssz-specs` does.
+- `Ssz.lengthWord` and `Ssz.activeFieldsWord` refuse what one node cannot hold.
+  "the root of a zero subtree" now draws a count of `2 ^ 256` or more and a layout of up to 258 bits, and requires the refusal there and the word elsewhere.
+- A rooted sequence asks its element type for `SszType.CountsBounded` (#5839), so the element types of the driver give that instance.
+- A list that turns progressive at a fork takes the limit of its progressive form (`progressive : Option Nat`, #5856).
+  The driver passes `none`, the form without a limit that it tested before.
+- Three checks inside properties went with their definitions: `readUintBytes` (#4321), `readByteSlots` (#4560) and `Rlp.ofBigEndian`, which is `Base.ByteOrder.ofBE` since #4382 and is compared under that name.
+- Renames: `Spelling.opaque` is `unmarked`, `JsonRpc.fixed` is `fixedBytes`, `Ssz.Slot` is `FixedPartSlot`.
+
+Not covered, new with this tree: a fork list with a limit on its progressive form (`progressive = some n`).
+
+The group `serialization: findings` still has its one property, "OPEN: a branch longer than its depth is valid as phase0 says", and it still fails with the same counterexample.

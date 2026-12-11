@@ -380,9 +380,9 @@ def spec_path(t, path):
             t = None
         elif t is not None and t[0] in ("cont", "pcont"):
             names, fields = t[-2], t[-1]
-            # A field the type lacks goes under a name it lacks, for the specification to refuse.
-            out.append(names[step] if step < len(names) else f"no field {step}")
-            t = fields[step] if step < len(names) else None
+            # A step of a struct is the name of a field, and a number is the name it spells.
+            out.append(step)
+            t = fields[names.index(str(step))] if str(step) in names else None
         elif t is not None and t[0] == "union":
             out.append(step)
             t = dict(zip(t[1], t[2], strict=True)).get(step)
@@ -665,11 +665,13 @@ def spec_gindex(t, path):
             t = t[2][t[1].index(step)]
             root = concat(root, 2)
         elif kind in ("cont", "pcont"):
-            child = t[-1][step]
+            # A field by its name: `index` raises on a name that the type lacks.
+            ordinal = t[-2].index(str(step))
+            child = t[-1][ordinal]
             if kind == "cont":
-                root = concat(root, pow2ceil(len(t[2])) + step)
+                root = concat(root, pow2ceil(len(t[2])) + ordinal)
             else:
-                position = [i for i, bit in enumerate(t[1]) if bit][step]
+                position = [i for i, bit in enumerate(t[1]) if bit][ordinal]
                 root = concat(root, concat(2, progressive_gindex(position)))
             t = child
         else:
@@ -1045,7 +1047,7 @@ def answer(words):
         case ["sszgindex", t, path]:
             return sszgindex(json.loads(t), json.loads(path))
         case ["sszposition", t, step]:
-            return sszposition(json.loads(t), json.loads(step))
+            return sszposition(json.loads(t), json.loads(step)[0])
         case ["sszcompat", a, b]:
             return sszcompat(json.loads(a), json.loads(b))
         case ["helpers", indices]:

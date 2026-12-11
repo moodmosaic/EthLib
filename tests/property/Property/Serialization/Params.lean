@@ -220,7 +220,7 @@ def rlpBigEndian (oracle : Oracle) : Property IO := propertyM do
       (if bytes.size ≤ 1 then toString bytes.size else if bytes.size ≤ 8 then "2 to 8"
         else if bytes.size ≤ 32 then "9 to 32" else "33 or more")
     hex bytes === (← oracle.ask ["be", toString n])
-    Rlp.ofBigEndian bytes.toList === n
+    Base.ByteOrder.ofBE bytes.toList === n
     let input := (ByteArray.mk #[0xaa]) ++ bytes ++ (ByteArray.mk #[0xbb])
     if inside : 1 + bytes.size ≤ input.size then
       Rlp.readBigEndian input 1 bytes.size acc inside === acc * 256 ^ bytes.size + n
@@ -396,7 +396,7 @@ def merkleizeLimits (oracle : Oracle) : Property IO := propertyM do
     let expected ← oracle.ask ["merkle", hashName name,
       (limit.map toString).getD "-", nodesText chunks]
     match (Ssz.merkleizeBoundedUncheckedM (namedHasher name) chunks.toArray limit).run with
-    | .ok root => hex ⟨root⟩ === expected
+    | .ok root => hex root === expected
     | .error e =>
       expected === "error"
       e.reason === "MERKLEIZE_LIMIT"
@@ -428,36 +428,50 @@ def merkleizeProgressiveLevels (oracle : Oracle) : Property IO := propertyM do
       count == (List.range runs).foldl (fun total i => total + 4 ^ (level + i)) 0)
     let expected ← oracle.ask ["progressive", hashName name, toString level, nodesText chunks]
     let root := (Ssz.merkleizeProgressiveUncheckedM (namedHasher name) chunks level).run
-    hex ⟨root⟩ === expected
+    hex root === expected
     -- The same spine named by the width of its first tree, under SHA-256.
     if name == "sha256" then
-      hex ⟨Ssz.merkleizeProgressiveFrom chunks.toArray (4 ^ level)⟩ === expected
+      hex (Ssz.merkleizeProgressiveFrom chunks.toArray (4 ^ level)) === expected
 
-/-- The root of a zero subtree of every depth, from the table and folded, and the mixed words. -/
+/-- The root of a zero subtree of every depth, from the table and folded, and the mixed words.
+
+A word is one node: a count of `2 ^ 256` or more and a layout of more than 256 bits are refused. -/
 def zeroSubtrees (oracle : Oracle) : Property IO := propertyM do
   let depth ← forAll (Gen.frequency [(2, Gen.element [0, 1, 62, 63, 64, 65, 66]),
     (3, Gen.nat (.constant 0 100))])
-  let count ← forAll (Gen.frequency [(1, genNatBits 64), (1, genNatBits 256),
-    (1, Gen.nat (.linear 0 300))])
-  let active ← forAll (Gen.list (.linear 0 256) Gen.bool)
+  let count ← forAll (Gen.frequency [(3, genNatBits 64), (3, genNatBits 256),
+    (3, Gen.nat (.linear 0 300)), (1, (2 ^ 256 - 1 + ·) <$> Gen.nat (.linear 0 300))])
+  let active ← forAll (Gen.frequency [(8, Gen.list (.linear 0 256) Gen.bool),
+    (1, Gen.list (.constant 256 258) Gen.bool)])
   pure do
     classifyOne "depth" ["0 to 63", "64", "65 or more"]
       (if depth < 64 then "0 to 63" else if depth == 64 then "64" else "65 or more")
     let expected ← oracle.ask ["zeroroot", "sha256", toString depth]
-    hex ⟨Ssz.zeroSubtree depth⟩ === expected
-    hex ⟨Ssz.zeroRoot Ssz.combine Ssz.zeroChunk depth⟩ === expected
-    hex ⟨(Ssz.sha256Hasher.zeroSubtree depth).run⟩ === expected
-    hex ⟨((Ssz.Hasher.ofHash (m := Id) (namedHash "sha256")).zeroSubtree depth).run⟩ === expected
+    hex (Ssz.zeroSubtree depth) === expected
+    hex (Ssz.zeroRoot Ssz.combine Ssz.zeroChunk depth) === expected
+    hex (Ssz.sha256Hasher.zeroSubtree depth).run === expected
+    hex ((Ssz.Hasher.ofHash (m := Id) (namedHash "sha256")).zeroSubtree depth).run === expected
     Ssz.zeroRoots.size === Ssz.maxZeroDepth + 1
     -- The word of a count: 32 bytes, least significant first.
-    let word := Ssz.lengthWord count
-    word.size === 32
-    (List.range 32).foldl (fun total i => total + (word.getD i 0).toNat * 256 ^ i) 0 === count
+    classify "count: 2 ^ 256 or more, refused" (count ≥ 2 ^ 256)
+    match Ssz.lengthWord count with
+    | .ok word =>
+      ensure (count < 2 ^ 256) "a count that one node cannot hold was written"
+      word.size === 32
+      (List.range 32).foldl (fun total i => total + (word.data.getD i 0).toNat * 256 ^ i) 0 ===
+        count
+    | .error e =>
+      ensure (count ≥ 2 ^ 256) s!"a count that one node holds was refused: {repr e}"
     -- The word of a layout: bit `i` of byte `i / 8` is position `i`.
-    let layout := Ssz.activeFieldsWord active
-    layout.size === 32
-    (List.range 256).map (fun i => (layout.getD (i / 8) 0).toNat >>> (i % 8) % 2 == 1) ===
-      (List.range 256).map (fun i => active.getD i false)
+    classify "layout: more than 256 bits, refused" (active.length > 256)
+    match Ssz.activeFieldsWord active with
+    | .ok layout =>
+      ensure (active.length ≤ 256) "a layout wider than one node was written"
+      layout.size === 32
+      (List.range 256).map (fun i => (layout.data.getD (i / 8) 0).toNat >>> (i % 8) % 2 == 1) ===
+        (List.range 256).map (fun i => active.getD i false)
+    | .error e =>
+      ensure (active.length > 256) s!"a layout that one node holds was refused: {repr e}"
     -- The depth of a tree is the least that holds the count.
     let size ← pure (count % 2 ^ 70)
     ensure (size ≤ 2 ^ Ssz.depthFor size) "the tree is too small"
