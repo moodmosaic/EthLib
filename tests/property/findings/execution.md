@@ -11,12 +11,16 @@ The scope is `EthLib/Execution/` without `Evm/`, `Fees/`, `Proofs/` and `Exports
 The main reference is execution-specs 2.20.0 (EELS), which has every fork from Frontier to BPO2.
 It has no Glamsterdam, so round 1 compared no rule that starts there.
 Round 3 adds the branch `forks/amsterdam` of execution-specs for the forks after BPO2.
+`tests/sources.toml` now pins execution-specs at commit `391d8a05`, the release `tests@v21.0.3` of its tests, and the package has no release at that commit.
+So the main reference stays 2.20.0, and the second one is installed from the pinned commit, which has the forks Amsterdam and Bogota.
 
 No property found a place where EthLib computes another value than its source.
 One finding was made: EthLib refused the answer that go-ethereum gives for a slot of an account with no storage, a case that EIP-1186 does not define.
 Upstream has since fixed it, in pull request #3405 for issue #3386.
 This branch is rebased on that fix, so the two properties of the finding pass here, in the passing groups.
-Three places where EthLib and the reference decode differently, with the same verdict on the transaction, are listed as notes.
+One disagreement with the reference stands since the rebase of 2026-12-11: from its Amsterdam fork execution-specs reads a legacy transaction that a block body holds as a byte string, and EthLib refuses that form at every fork, by EIP-2718.
+Upstream chose this in pull request #5115, for issue #5093, and the property of it is in the group that must fail.
+Two places where EthLib and the reference decode differently, with the same verdict on the transaction, are listed as notes.
 
 ## What was tested
 
@@ -28,13 +32,13 @@ Round 3 changed the generator of nearly every row and added 12 properties: see "
 | a transaction as bytes is the reference's | `decodeTransaction`, `transactionHash`, `checkChainId`, `recoverSender`, `legacyRecovery`, `validS`, `intrinsicGas`, `calldataFloor`, `validateTransaction`, `checkContents` at 20 forks | EELS `decode_transaction`, `recover_sender`, `calculate_intrinsic_cost`, `validate_transaction`; EIP-1559, 4844, 7594, 7702 for the rules EELS keeps in `check_transaction` | pass |
 | a transaction of eth-account reads back | `decodeTransaction`, `encodeTransaction`, `transactionHash`, `signingInput` and the five signing hashes, `recoverSender` at four forks, `checkChainId`, `authorizationHash`, `recoverAuthority`, the low-`s` rule of EIP-2 | eth-account 0.14.0 | pass |
 | the sender of a transaction passes the rules of its EIPs | `checkSender`, `Transaction.maxGasFee`, `effectiveGasPrice`, `isValidDelegation` | a model in `Nat` from EIP-1559, 3607, 4844, 7702 | pass |
-| the root of a trie is the reference's | `trieSet`, `Trie.root`, plain and secured | EELS `trie.root` | pass |
+| the root of a trie is the reference's | `setPairs`, `Trie.root`, plain and secured | EELS `trie.root` | pass |
 | the proof of a key is py-trie's | `getProof`, `verifyProof` | py-trie 4.0.0 `get_proof`, and the entries themselves | pass |
 | an accepted proof does not lie | `verifyProof` on changed proofs | the entries themselves, and py-trie `get_from_proof` | pass |
-| state machine: a trie under writes, beside py-trie (`StateMachine`) | `trieSet`, `trieGet`, `Trie.root` | py-trie, which rewrites its nodes at each write; a list of entries | pass |
+| state machine: a trie under writes, beside py-trie (`StateMachine`) | `setPairs`, `trieGet`, `Trie.root` | py-trie, which rewrites its nodes at each write; a list of entries | pass |
 | the logs bloom is the reference's | `logsBloom`, `Bloom.ofLogs`, `Bloom.mayContain` | EELS `logs_bloom` and eth-bloom, which must agree | pass |
 | a header as bytes is the reference's | `Codec (Header fork)`, `Header.hash`, `Header.fieldCount` at 20 forks | EELS `Header` | pass |
-| a header after its parent is valid as in the reference | `checkHeader`, `headerChecks`, `expectedBaseFeeAcross`, `expectedExcessBlobGas`, `expectedDifficulty`, `checkGasLimitAcross` at 20 forks | EELS `validate_header`, the seal patched out | pass |
+| a header after its parent is valid as in the reference | `checkHeaderWithoutSeal`, `headerChecks`, `expectedBaseFeeAcross`, `expectedExcessBlobGas`, `expectedDifficulty`, `checkGasLimitAcross` at 20 forks | EELS `validate_header`, the seal patched out | pass |
 | the ommers of a block are valid as in the reference | `validateOmmers`, `checkOmmerHeader`, `ommersItem` at five forks | EELS `validate_ommers`, the seal patched out | pass |
 | a receipt as bytes is the reference's | `decodeReceipt`, `Codec (Receipt fork)`, `Outcome` at 20 forks | EELS `decode_receipt`, `Receipt` | pass |
 | the difficulty of a block is the reference's | `blockDifficulty`, `bomb`, `bombDelay`, `timeFactor` at 13 forks | EELS `calculate_block_difficulty` | pass |
@@ -56,12 +60,36 @@ So each acceptance test has both verdicts in number.
 
 ## Findings
 
+### OPEN at the reference: a legacy transaction that a block body holds as a byte string
+
+EthLib and execution-specs disagree here, and upstream knows it.
+Pull request #5115, for issue #5093, made EthLib refuse the form at every fork, and `SOUNDNESS.md` records the choice.
+The question is open at the reference, as issue #4094 of execution-specs.
+Before the rebase of 2026-12-11 EthLib read the form from Glamsterdam, as the reference does, and "a transaction in a block body is the reference's" passed on it.
+
+Classification: a deviation from the reference that EthLib states, with EIP-2718 as its source; no bug of EthLib by that text.
+
+- Definition: `decodeBodyTransaction`, `EthLib/Execution/Transactions/Envelope.lean:278`, which reads a byte string only when its first byte is below `0x80`.
+  `decodeBodyTransaction_untyped` (`EthLib/Execution/Proofs/Transactions/Envelope.lean:268`) proves that any other byte string holds no transaction.
+- Counterexample, as shrunk: Glamsterdam, and the item of the 33 bytes `a0 df 80 80 82 52 08 94`, 20 zero bytes, `80 80 1b 01 01`.
+  It is a byte string of 32 bytes that holds the list of a legacy transaction: nonce 0, gas price 0, gas limit 21000, to the zero address, no value, no data, `v = 27`, `r = s = 1`.
+- EthLib: `Except.error (unsupportedType 0xdf)`.
+- execution-specs at the pinned commit `391d8a05`: `decode_transaction` of `forks/amsterdam/transactions.py` reads a byte string whose first byte is from `0xc0` to `0xfe` as a legacy transaction, and the oracle answers its hash, which ends in `4b1f13`.
+  Its fork Bogota does the same.
+  Its forks up to BPO5 raise `TransactionTypeError` there, so before Glamsterdam the two agree.
+  The earlier pin of `forks/amsterdam` gives the same three answers: the reference did not change, EthLib did.
+- EIP-2718 gives a block two forms: a legacy transaction is an RLP list, and a typed one is a byte string that starts with a type from `0x00` to `0x7f`.
+  `SOUNDNESS.md` says that no EIP gives a block the third form.
+- What would decide it: the answer to issue #4094 of execution-specs.
+- The passing property "a transaction in a block body is the reference's" now holds EthLib to its refusal for this form from Glamsterdam, and to the reference for every other form and fork.
+
+      HEDGEHOG_ONLY="legacy transaction as a byte string" lake exe execution-property 100
+
 ### FIXED: the proof of a key in the empty trie
 
 Upstream fixed this in pull request #3405, for issue #3386.
-This branch is rebased on the fix, so both properties pass here, and the driver has no group of findings.
+This branch is rebased on the fix, so both properties pass here, in the passing groups.
 What follows is the finding as it was made, on the tree before the fix.
-After the next rebase they move to the passing groups.
 
 Classification: BUG of interoperability, by the second check below; OPEN by the text of EIP-1186 alone.
 The source that the module cites, EIP-1186, does not define the proof of the empty trie, so EthLib does not deviate from its text.
@@ -112,8 +140,8 @@ The swap now applies only when the two proofs differ.
 
 - The nonce of a set code transaction.
   EELS types it on 64 bits, so `decode_transaction` refuses `2^64` and more.
-  EthLib reads it and `validateTransaction` then refuses it by EIP-2681.
-  The transaction is invalid either way, and the driver maps the first to the second.
+  EthLib read it, and `validateTransaction` then refused it by EIP-2681, so the driver mapped the first to the second.
+  Since pull request #4029 EthLib types it on 64 bits too and refuses it at decoding, and the driver maps nothing here.
 - The gas limit and the fees.
   EELS types `gas`, `gas_price`, `max_fee_per_gas` and `max_priority_fee_per_gas` as unbounded integers.
   EthLib refuses `2^256` and more at decoding, as the Yellow Paper (4.2) bounds each.
@@ -207,7 +235,8 @@ This round labelled every case of every property, read the shares, repaired the 
 
 The driver then had 39 properties that must pass and 2 that must fail.
 Since the rebase on pull request #3405 all 41 must pass.
-The last runs were on this branch, with both references installed:
+Since the rebase of 2026-12-11 the 41 must pass and one more must fail: see "The rebase of 2026-12-11" below.
+The last runs of round 3 were on this branch, with both references installed:
 
 - 1,000 cases, twice: the 39 properties passed and the two of the finding failed as they must, with the exit code 0.
   A run took five to eight minutes on a machine that ran other drivers.
@@ -274,7 +303,7 @@ What the shares showed:
   Three addresses in four and three topics in four were one of seven fixed values, so few bits of the filter were ever set.
 - A header after its parent had several faults at once, and the first check hid the others: seven of the checks were the first to fail in under 3% of the cases.
 - Every pair of headers was at one fork.
-  `checkHeader` takes two forks, and the first block of a fork was never generated.
+  `checkHeaderWithoutSeal` takes two forks, and the first block of a fork was never generated.
 - The answer of `eth_getProof` held a slot that is set in 2.4% of the cases, and the two changes of a slot were tried in 0.2% and 0%.
 - The scenario beside `state.py` compared a state root of a state with storage in 0.1% to 1.6% of its sequences.
 - The difficulty landed exactly on the minimum once, and on the third period of the bomb five times.
@@ -287,6 +316,7 @@ What changed:
 - Forks: a fork is drawn by family, each family as often as another, from all 29 forks of EthLib.
   A fork with no module in the released reference runs beside the fork whose rules it keeps: Constantinople beside the reference's Constantinople, Phase 0 beside Muir Glacier, Altair beside London, Bellatrix beside Gray Glacier.
   BPO3, BPO4, BPO5, Glamsterdam and Hegotá are answered by `oracle/execution_amsterdam.py`, the branch `forks/amsterdam` of execution-specs at the revision that `oracle/requirements-evm.txt` names, with Hegotá beside Amsterdam.
+  Since the rebase of 2026-12-11 that revision is the pinned commit, which has a fork Bogota, and Hegotá runs beside Bogota.
   Without that branch the driver skips those five forks and says so.
 - Transactions: a new property signs each transaction with eth-account, so the sender is recovered and the rules after it are reached.
   Its fields are valid or have one field at an edge: the gas limit at the least one and one beside it, at `2^24` and `2^32 - 1` and one above, the nonce at `2^64 - 2` and `2^64 - 1`, the priority fee at the maximum fee and one above, init code at 49152 bytes and one above, six and seven blobs.
@@ -426,7 +456,7 @@ For each general function of `EthLib/Execution/Trie/`, `Transactions/` and `Bloc
 | `nibbleListToCompact` | the path: every length from 0 to 9, 62 to 66, 67 to 130, every nibble; the leaf flag; odd and even | "hex-prefix writes the bytes of the reference", against execution-specs and a writer from the text of the Yellow Paper |
 | `compactToNibbleList` | every first byte; the three errors `empty`, `invalidFirstNibble`, `nonZeroPadding`; the four flags; the empty path and one nibble | "hex-prefix reads exactly the encodings" |
 | `root`, `rootM`, `patricialize`, `encodeInternalNode` | the hash: Keccak-256, SHA-256, Keccak-256 of a prefixed input; secured or not; 0, 1, 2, 3 to 8, 9 to 90 keys; keys of 0 to 70 bytes; values of 1 to 300 bytes; a root that is no node, a leaf, an extension, a branch; a branch with a value; a child held inside and by hash; an entry with an empty value (`emptyValue`) | "the root of a trie is the reference's", "the root of a trie under another hash is the reference's" |
-| `trieSet`, `trieGet` | a new key, a new value of a key, a delete of a key that is set and of no key; a delete that turns a branch into a leaf and into an extension | "state machine: a trie under writes, beside py-trie" |
+| `setPairs`, `trieGet` | a new key, a new value of a key, a delete of a key that is set and of no key; a delete that turns a branch into a leaf and into an extension | "state machine: a trie under writes, beside py-trie" |
 | `getProof`, `proofBelow` | the hash (three); secured or not; a path that ends at the leaf of the key, the leaf of another key, an extension that it leaves, the value of a branch, a branch with no value, an empty slot, the empty trie | "the proof of a key is py-trie's", "the root of a trie under another hash" |
 | `verifyProof`, `walk`, `resolve`, `decodeNode` | the same paths; secured or not; a leaf and an extension of odd and even length and of no nibble; a child inside its parent though long, by hash though short, inside a child inside its parent; every error: `missingNode`, `hashMismatch`, `rlp`, `hexPrefix`, `invalidNode`, `invalidReference`, `emptyExtension`, `unusedNodes`; 16 items that are no node, at the root, under an extension and under a branch | "a proof of a trie built node by node shows what its nodes say", "a proof whose path meets an item that is no node is refused", "an accepted proof does not lie" |
 | `verifyRange`, `checkSubtree`, `rangePlace`, `lookupNode`, `strictlyIncreasing` | the trie: 0, 1, 2 to 4, 5 to 20 keys, spread, layered, and clustered under one extension, with leaves inside their branch; the start: a key, between two keys, below every key, above every key, both ends of the key space; the claim: no entry, one, several, the whole trie with and without nodes; the nodes: whole, none, one missing, another order, one twice, a stranger, one path only; the errors `unsorted`, `beforeStart`, `emptyValue`, `proof (missingNode)`, `mismatch`; the answer true and false | "a range of a trie is accepted exactly when it is true" |
@@ -439,7 +469,7 @@ For each general function of `EthLib/Execution/Trie/`, `Transactions/` and `Bloc
 | `recoverAuthority`, `authorizationHash` | a signed authorization, its other signature with a high `s`, a parity above 1, `r` and `s` out of range, a chain of 0, of the network, of `2^256 - 1` | "the authority of an authorization is the reference's" |
 | `checkSender`, `maxGasFee`, `effectiveGasPrice` | 29 forks; the five types; the nonce below, at and above the sender's; the balance one wei short, exact, more; no code, a delegation indicator before and from Pectra, other code | "the sender of a transaction passes the rules of its EIPs" |
 | `Codec (Header fork)`, `Header.hash`, `Header.fieldCount` | 29 forks, so each of the eight fields since London absent and present; the fields of another fork; numbers at `2^64` and `2^256` | "a header as bytes is the reference's" |
-| `checkHeader`, `headerChecks`, `expectedBaseFeeAcross`, `expectedExcessBlobGas`, `expectedDifficulty`, `parentExcessBlobGas`, `checkGasLimitAcross` | `fork`: 24 forks; `parentFork`: the same fork, or the fork before (23 steps); the first block of London, of Paris, of Dencun and of each fork after it; 13 of the 15 errors of a header, without `parentBeforeLondon` and `encoding`; the gas of the parent below, at and above the target; `schedule` at its default only | "a header after its parent is valid as in the reference", "the first header of a fork is valid as the sources say" |
+| `checkHeaderWithoutSeal`, `headerChecks`, `expectedBaseFeeAcross`, `expectedExcessBlobGas`, `expectedDifficulty`, `parentExcessBlobGas`, `checkGasLimitAcross` | `fork`: 24 forks; `parentFork`: the same fork, or the fork before (23 steps); the first block of London, of Paris, of Dencun and of each fork after it; 13 of the 15 errors of a header, without `parentBeforeLondon` and `encoding`; the gas of the parent below, at and above the target; `schedule` at its default only | "a header after its parent is valid as in the reference", "the first header of a fork is valid as the sources say" |
 | `validateOmmers`, `checkOmmerHeader` | 17 forks before Paris; 0 to 3 ommers; every error but `encoding` and `wrongDaoExtraData`; `checkSeal` false only | "the ommers of a block are valid as in the reference" |
 | `decodeReceipt`, `encodeReceipt`, `Codec (Receipt fork)`, `Outcome` | 29 forks; a state root before Byzantium, a status from it; the type byte 0 to 4, a type that the fork lacks, another byte; the three errors | "a receipt as bytes is the reference's" |
 | `makeReceipts`, `makeReceiptsFrom`, `makeReceipt`, `Outcome.make` | 29 forks; 0 to 5 transactions; gas before the list | "the receipts of a block count its gas", against a sum in `Nat` |
@@ -466,7 +496,7 @@ The shares of the labels of each row are in the table of step 2.
 | a proof of a trie built node by node shows what its nodes say | `verifyProof`, `walk`, `resolve`, `decodeNode` | nodes along a path of up to five levels, three ways to hold a child, items that are no node, a node too many | a model here that reads the generated nodes; py-trie 4.0.0 where it answers | pass |
 | a proof whose path meets an item that is no node is refused | `verifyProof`, `decodeNode`, `resolve` | 16 items at three places | the rule | pass |
 | a range of a trie is accepted exactly when it is true | `verifyRange`, `checkSubtree`, `rangePlace`, `lookupNode` | three styles of trie, the start, the claim and eight changes of it, the nodes and seven changes of them | the trie itself, for the truth of a claim; py-trie for the nodes of the two paths | pass |
-| the first header of a fork is valid as the sources say | `checkHeader` with two forks | 23 steps between two forks, 20 faults | execution-specs `validate_header` of the fork of the child, with two rules of the EIPs added | pass |
+| the first header of a fork is valid as the sources say | `checkHeaderWithoutSeal` with two forks | 23 steps between two forks, 20 faults | execution-specs `validate_header` of the fork of the child, with two rules of the EIPs added | pass |
 | the receipts of a block count its gas | `makeReceipts`, `makeReceiptsFrom`, `Outcome.make` | 29 forks | a sum in `Nat` | pass |
 
 Checks added to the properties of round 1:
@@ -548,9 +578,9 @@ Round 3 covers three items of the list of round 1: `Trie/Range.lean`, a proof of
 What remains:
 
 - `validateTransaction` with lifted rules (`LiftedRules`), and its errors `intrinsicGasAboveLimit` and `encoding`.
-- `checkHeader` with a blob schedule that is not that of the fork, and with a parent more than one fork back: the reference defines no such header.
+- `checkHeaderWithoutSeal` with a blob schedule that is not that of the fork, and with a parent more than one fork back: the reference defines no such header.
   So `parentBeforeLondon` is not reached.
-  `checkHeader` at Glamsterdam, Hegotá and BPO3 to BPO5 against a reference: only the bytes of their headers were compared.
+  `checkHeaderWithoutSeal` at Glamsterdam, Hegotá and BPO3 to BPO5 against a reference: only the bytes of their headers were compared.
   The transition driver runs whole blocks at those forks.
 - `verifyRange` on nodes that are no node (`branchValue`, `proof (invalidNode)`, `rlp`), and with another hash than Keccak-256.
 - `Blocks/BlockAccessList.lean` and `AccessListBuilder.lean`: the branch of the reference has them, and no property here calls them.
@@ -560,7 +590,57 @@ What remains:
 - `Transaction.unsigned`, `calculateTotalBlobGas`, `calculateDataFee`, `isDepositLog`, `depositRequests`, `daoExtraDataValid`, `payRewards`, `processWithdrawals`.
 - The tracker and `AccountProof` on more than four accounts and three slots: the state trie of a case has at most four leaves.
 - Tries of more than 90 keys, keys of more than 70 bytes, values of more than 300 bytes.
-- Hegotá has no reference of its own: it ran beside Amsterdam, whose rules EthLib gives it.
+- Hegotá has no rule of its own in the reference: it ran beside Amsterdam, and since the rebase of 2026-12-11 beside Bogota, which changes nothing after Amsterdam yet.
+
+## The rebase of 2026-12-11
+
+The branch was rebased on upstream master of 2026-12-11, and the driver follows what changed there.
+It has 41 properties that must pass and one that must fail.
+The last runs were on that tree, with both references installed:
+
+- 100 cases, the default: the 41 passed and the one of the finding failed as it must, with the exit code 0, in 16 seconds.
+- 1,000 cases, where the minimums of coverage are asked: the same, in 164 seconds.
+
+### The references
+
+- execution-specs 2.20.0 is still the main reference.
+  `tests/sources.toml` pins execution-specs at commit `391d8a05`, the release `tests@v21.0.3` of its tests, and PyPI has no release of the package at that commit.
+- The second install is of the pinned commit, where it was of an earlier commit of `forks/amsterdam`.
+  It has the forks Amsterdam and Bogota, and `oracle/execution_amsterdam.py` answers Hegotá with Bogota.
+  Bogota has the rules of Amsterdam: its module says that it "carries no protocol changes yet".
+
+### What upstream removed
+
+No property was removed.
+Two properties lost a part:
+
+- `TransactionState.accountHasStorage` is gone, with the check of EIP-7610 at every fork: pull request #4982, for issue #4960.
+  The state machine of the tracker and the seven scenarios read it at each step, beside `account_has_storage` of `state.py`, and that read is gone from both sides.
+  The release 2.20.0 still has `account_has_storage`, and the pinned commit has none.
+- `trieSet` is gone: pull request #4525 left `setPairs` as the only setter, and it sets a list of writes from no entries.
+  The state machine of the trie set one key in the trie of the step before.
+  It now keeps its writes and builds the trie of all of them at each step.
+  The model is still a list of entries that takes one write at a time, and py-trie still rewrites its nodes at each write.
+
+### What changed in a property
+
+- "the ommers of a block are valid as in the reference".
+  Since pull request #5120 `checkOmmerHeader` asks that the chain activates the fork of an ommer at its number.
+  The chain of the property activated no fork, and now activates the fork of the case at block 0.
+  At the DAO Fork it activates it at block 1920000, where the reference has it, and the chain of the case starts there or later, three times in four within the first four blocks.
+  Half the chains of that fork carry the extra data `dao-hard-fork`.
+  So `daoExtraDataValid`, which the lists above give as not covered, is now compared for ommers on both sides of the ten blocks of EIP-779: of 1,000 cases 3.2% have an ommer in them (minimum 1%), 0.7% have one in the two blocks after, and 1.0% end in `wrongDaoExtraData`.
+  For the header of a block the rule is still not covered here.
+- "an answer of eth_getProof holds exactly when it is true" and "go-ethereum's answer for a slot of an empty storage holds".
+  Since pull request #3642 a storage key carries the form in which the answer gives it back, `asBytes`.
+  Both properties draw it, and no check reads it.
+- "a transaction as bytes is the reference's" and "a transaction in a block body is the reference's".
+  Since pull request #4029 the nonce of a set code transaction has 64 bits, as in the reference, so the driver no longer maps one refusal to the other.
+- "a transaction in a block body is the reference's".
+  From Glamsterdam a byte string that holds a list must be refused, where it was compared with the reference.
+  The comparison is now the property that must fail: see the first finding.
+- Every property over the forks after BPO2 asks the reference for Bogota at Hegotá, where it asked for Amsterdam.
+- Names only: `checkHeader` is now `checkHeaderWithoutSeal` and `Transaction.fork` is `Transaction.typeAddedAt` (pull request #5960), and a versioned hash is a structure (pull request #4289).
 
 ## Notes on lean-hedgehog 0.3.0
 
