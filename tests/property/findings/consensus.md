@@ -1,8 +1,11 @@
 # Consensus: the beacon chain state transition and its helpers
 
 The driver is `Property/Consensus.lean`, with its modules under `Property/Consensus/`.
-The reference is the executable consensus-specs (`eth_consensus_specs`, minimal preset) at commit `aa16bb4c`, which is `v1.7.0-beta.4`, the pin of `tests/sources.toml`.
+The reference is the executable consensus-specs (`eth_consensus_specs`, minimal preset) at commit `36888ee8`, which is `v1.7.0-beta.5`, the pin of `tests/sources.toml`.
 `oracle/requirements-consensus.txt` lists what the oracle needs.
+It is the release `eth-consensus-specs==1.7.0b5` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which an install from the commit does not.
+It runs on `eth-ssz-specs` 0.2.0, from ssz-specs at `ce349963`, which `tests/sources.toml` pins too.
+The release declares `eth-ssz-specs==0.1.0`, and the vectors of consensus-specs are generated on 0.1.0, so the requirements file overrides that pin.
 
     cd tests/property
     lake exe consensus-property 1000                 # Every group.
@@ -10,8 +13,9 @@ The reference is the executable consensus-specs (`eth_consensus_specs`, minimal 
 
     lake exe consensus-property 1000 process_slashings   # The properties so named.
 
-The groups are `pure`, `genesis`, `deposit-tree`, `scenario`, `epoch`, `operations`, `blocks`, `accessors`, `mutators` and `upgrades`.
+The groups are `pure`, `genesis`, `deposit-tree`, `scenario`, `epoch`, `epoch-settled`, `operations`, `requests`, `blocks`, `blocks-gloas`, `accessors`, `mutators` and `upgrades`.
 A full run at 1,000 cases takes about half an hour of one core per group; the groups ran side by side.
+A run at the default of 100 cases takes under four minutes.
 
 ## Result
 
@@ -49,7 +53,8 @@ A property that only meets refusals tests little, so the generators were tuned o
 ## What was tested
 
 Cases are per property; a property of a call draws its fork among those that have the call.
-The counts are those of the last full run.
+The counts are those of the last full run, which was at `v1.7.0-beta.4`.
+At `v1.7.0-beta.5` the driver ran at its default of 100 cases: 154 properties, none failed, in 217 seconds.
 
 | Property | EthLib definitions | Oracle | Cases | Result |
 | --- | --- | --- | --- | --- |
@@ -64,13 +69,17 @@ The counts are those of the last full run.
 | the operations of a block in any order, per fork (`Command`, madhouse) | fourteen of the operations below, chained on one state | consensus-specs on the same chain of states | 9 forks x 1000 sequences of 1 to 15 | pass |
 | the operations of a block in order, per fork (`Command`, deterministic) | the same | the same | 9 x 1 | pass |
 | 21 steps of the epoch transition | `processJustificationAndFinalization`, `processInactivityUpdates`, `processRewardsAndPenalties`, `processRegistryUpdates`, `processSlashings`, `processEth1DataReset`, `processPendingDeposits`, `processPendingConsolidations`, `processBuilderPendingPayments`, `processEffectiveBalanceUpdates`, `processSlashingsReset`, `processRandaoMixesReset`, `processHistoricalRootsUpdate`, `processHistoricalSummariesUpdate`, `processParticipationRecordUpdates`, `processParticipationFlagUpdates`, `processSyncCommitteeUpdates`, `processProposerLookahead`, `processPtcWindow`, `processEpoch`, `processSlot` | the function of the same name | 1000 each | pass |
+| the same 21 steps on settled validators at a late slot, and on a large registry | the same | the same | 100 each | pass |
 | 15 operations | `processVoluntaryExit`, `processProposerSlashing`, `processAttesterSlashing`, `processAttestation`, `processBlsToExecutionChange`, `processDeposit`, `processDepositRequest`, `processWithdrawalRequest`, `processConsolidationRequest`, `processBuilderDepositRequest`, `processBuilderExitRequest`, `processExecutionPayloadBid`, `processSyncAggregate`, `processWithdrawals`, `processSlots` | the function of the same name | 1000 each | pass |
+| a consolidation, a switch to compounding credentials and a withdrawal request on a large registry | `processConsolidationRequest`, `processWithdrawalRequest` | the function of the same name | 100 each | pass |
 | a whole block before Gloas | `processBlock` with `processBlockHeader`, `processExecutionPayload`, `processRandao`, `processEth1Data`, `processOperations` | `process_block` | 1000 | pass |
+| a whole block from Gloas, also on a large registry | `processBlock` with the parent's payload, the bid, the payload attestations and the sync aggregate | `process_block` | 100 each | pass |
 | 28 accessors | `getTotalActiveBalance`, the churn limits of `Accessors` and `Churn`, `getBeaconProposerIndex`, `getFinalityDelay`, `isInInactivityLeak`, `getEligibleValidatorIndices`, `getNextSyncCommitteeIndices`, `getNextSyncCommittee`, `getExpectedWithdrawals`, `getActiveValidatorIndices`, `getCommitteeCountPerSlot`, `getBlockRoot`, `getBlockRootAtSlot`, `getRandaoMix`, `getBeaconCommittee`, `getPendingBalanceToWithdraw`, `getBaseReward`, `getBeaconProposerIndices`, `getSeed`, `getDomain`, `computeProposerIndex`, `getAttestingIndices` | the function of the same name | 1000 each | pass |
 | 8 mutators | `slashValidator`, `initiateValidatorExit`, `computeExitEpochAndUpdateChurn`, `computeConsolidationEpochAndUpdateChurn`, `switchToCompoundingValidator`, `queueExcessActiveBalance`, `increaseBalance`, `decreaseBalance` | the function of the same name | 1000 each | pass |
 | 8 fork upgrades | `upgradeToAltair`, `carryFields` to Bellatrix, Capella and Deneb, `upgradeToElectra`, `upgradeToFulu`, `upgradeToGloas`, `upgradeToHeze` | `upgrade_to_<fork>` | 1000 each | pass |
 
-In all 107 properties, 97 of them at 1,000 cases, with no failure left.
+In all 107 properties in that run, 97 of them at 1,000 cases, with no failure left.
+The three rows at 100 cases came after it, and bring the driver to 154 properties.
 The slashed validators whose penalty is due were added to the generator after a run showed that `process_slashings` changed the state in 3 cases of 1,000; it then did in 182.
 
 The two state machine styles of lean-hedgehog are both here.
@@ -102,7 +111,8 @@ Each is one line, as the brief asks.
 - The mainnet preset of the state transition: states are of the minimal preset, and only the helpers that need no state run at both.
   The constants of both presets and configurations are compared by name, so what is left is a use of the wrong constant that the minimal values hide.
 - Real BLS: signatures are checked by a stand-in on both sides, so `SignatureChecks.bls` and the point checks of public keys never run here.
-- From Gloas: `processParentExecutionPayload`, `processPayloadAttestation`, a whole `processBlock` and `stateTransition` with a block signature and a state root.
+- From Gloas: `processParentExecutionPayload` and `processPayloadAttestation` on their own, and `stateTransition` with a block signature and a state root.
+  A whole `processBlock` runs them in the group `blocks-gloas`.
   The builders, their payments and their withdrawals are in the generated states, and the bid, the builder requests and the steps that read them are compared.
 - Heze: the inclusion list parts belong to another layer, and the Heze state transition is covered only where it shares code with Gloas.
 - Genesis after Phase 0: EthLib defines it before Altair only, and so does this test.
