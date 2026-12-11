@@ -3,7 +3,7 @@ import Property.Execution.Trie
 /-!
 # Hex-prefix, and proofs of tries that are built node by node
 
-`trieSet` and `root` build only canonical tries.
+`setPairs` and `root` build only canonical tries.
 
 A changed node of a real proof no longer has its hash.
 

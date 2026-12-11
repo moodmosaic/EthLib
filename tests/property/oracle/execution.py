@@ -759,7 +759,6 @@ class Twin:
             else:
                 code = CODES.index(bytes(account.code))
                 parts = [f"{int(account.nonce)}/{int(account.balance)}/{code}"]
-            parts.append("true" if m.account_has_storage(state, a) else "false")
             alive = account is not None and (
                 account.nonce != 0 or account.balance != 0 or account.code != b""
             )
