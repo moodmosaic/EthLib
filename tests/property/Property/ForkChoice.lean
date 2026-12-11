@@ -54,7 +54,7 @@ def main (args : List String) : IO UInt32 := do
       (HelpersProperty.columnSubnet oracle).withTests cases),
     ("compute_subscribed_subnets", (HelpersProperty.subscribedSubnets oracle).withTests cases),
     ("the weak subjectivity period of phase 0",
-      HelpersProperty.weakSubjectivityPhase0.withTests cases),
+      (HelpersProperty.weakSubjectivityPhase0 (churnAlone := true)).withTests cases),
     ("the weak subjectivity period of Electra",
       HelpersProperty.weakSubjectivityElectra.withTests cases)] selection
   -- Each property of this group must fail: see findings/forkchoice.md.
@@ -62,9 +62,18 @@ def main (args : List String) : IO UInt32 := do
   -- A short run can miss the vote that shows it, so each runs 300 sequences or more.
   let findings ← checkGroup "forkchoice: findings" [
     ("on_attestation takes every vote that the pyspec takes, at fulu",
-      ((machine .fusaka "fulu" oracle (loose := true)).property (.linear 1 40)).withTests
+      ((machine .fusaka "fulu" oracle (finding := 1)).property (.linear 1 40)).withTests
         (max cases 300)),
     ("on_attestation takes every vote that the pyspec takes, at phase0",
-      ((machine .phase0 "phase0" oracle (loose := true)).property (.linear 1 40)).withTests
-        (max cases 300))] selection (mustFail := true)
+      ((machine .phase0 "phase0" oracle (finding := 1)).property (.linear 1 40)).withTests
+        (max cases 300)),
+    ("gossip judges a vote as the pyspec does, at fulu",
+      ((machine .fusaka "fulu" oracle (finding := 4)).property (.linear 1 40)).withTests
+        (max cases 300)),
+    ("gossip judges a vote as the pyspec does, at phase0",
+      ((machine .phase0 "phase0" oracle (finding := 4)).property (.linear 1 40)).withTests
+        (max cases 300)),
+    ("the weak subjectivity period of phase 0 is that of the text",
+      (HelpersProperty.weakSubjectivityPhase0 (churnAlone := false)).withTests (max cases 300))]
+    selection (mustFail := true)
   pure (if store && slashing && light && helpers && findings then 0 else 1)
