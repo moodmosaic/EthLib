@@ -12,19 +12,13 @@
 #     heffg2 x0,x1,y0,y1                 the multiple of a point by `h_eff` of RFC 9380
 #     bntwist seed                       a point of the twist of alt_bn128, off its subgroup
 #     swuroot curve                      the inputs that send a map to the kernel of its isogeny
-#     sphincscodeword digest             the codeword of a digest of leanSPHINCS, or `none`
-#     sphincsadrs type layer tree key word2 word3
-#     sphincskey layer index             the tree and the leaf of a one-time key
-#     xmssaddress tau mu hi lo           an address of leanXMSS
 
 import hashlib
 
 import curves_bls
-import curves_sphincs
-import curves_xmss
 from py_ecc import optimized_bls12_381 as bls, optimized_bn128 as bn
 from py_ecc.bls import G2Basic, G2ProofOfPossession as Pop, hash_to_curve as h2c
-from py_ecc.bls.g2_primitives import G2_to_signature, signature_to_G2
+from py_ecc.bls.g2_primitives import G2_to_signature
 from py_ecc.bls.point_compression import compress_G2
 from py_ecc.optimized_bls12_381 import constants
 
@@ -43,12 +37,14 @@ def unhex(word):
 
 
 def hash_to_g2(msg, dst):
-    """`hash_to_curve` of RFC 9380 section 3 for any tag, with py_ecc's maps."""
+    """`hash_to_curve` of RFC 9380 section 3 for any tag but the empty one, with py_ecc's maps."""
     uniform = curves_bls.expand_message_xmd(msg, dst, 256)
+    if uniform is None:
+        return None
     numbers = [int.from_bytes(uniform[i : i + 64], "big") % P for i in range(0, 256, 64)]
     u0, u1 = bls.FQ2(numbers[0:2]), bls.FQ2(numbers[2:4])
     point = h2c.clear_cofactor_G2(bls.add(h2c.map_to_curve_G2(u0), h2c.map_to_curve_G2(u1)))
-    if 0 < len(dst) <= 255:
+    if len(dst) <= 255:
         assert bls.eq(point, h2c.hash_to_G2(msg, dst, hashlib.sha256)), "py_ecc disagrees"
     return point
 
@@ -62,27 +58,19 @@ def short(dst):
 
 def core_sign(sk, msg, dst):
     """Section 2.6 of the BLS signature draft: `SK * hash_to_point(message)`."""
-    sig = G2_to_signature(bls.multiply(hash_to_g2(msg, dst), sk))
-    if dst:
-        assert sig == G2Basic._CoreSign(sk, msg, short(dst)), "py_ecc disagrees"
+    point = hash_to_g2(msg, dst)
+    if point is None:
+        return "error"
+    sig = G2_to_signature(bls.multiply(point, sk))
+    assert sig == G2Basic._CoreSign(sk, msg, short(dst)), "py_ecc disagrees"
     return bytes(sig).hex()
 
 
 def core_verify(pk, msg, sig, dst):
-    """Section 2.7 of the draft, by py_ecc, and by the pairings when the tag is empty."""
-    if dst:
-        return curves_bls.guarded(lambda: G2Basic._CoreVerify(pk, msg, sig, short(dst)))
-
-    def run():
-        point = signature_to_G2(sig)
-        if not curves_bls.subgroup_check(point) or not Pop.KeyValidate(pk):
-            return False
-        key = curves_bls.pc.decompress_G1(curves_bls.pc.G1Compressed(int.from_bytes(pk, "big")))
-        left = bls.pairing(point, bls.G1, final_exponentiate=False)
-        right = bls.pairing(hash_to_g2(msg, dst), bls.neg(key), final_exponentiate=False)
-        return bls.final_exponentiate(left * right) == bls.FQ12.one()
-
-    return curves_bls.guarded(run)
+    """Section 2.7 of the draft, by py_ecc; no signature verifies under the empty tag."""
+    if not dst:
+        return "0"
+    return curves_bls.guarded(lambda: G2Basic._CoreVerify(pk, msg, sig, short(dst)))
 
 
 def cube_root(a):
@@ -312,7 +300,8 @@ def answer(words):
         case ["dsts"]:
             return f"{Pop.DST.hex()} {Pop.POP_TAG.hex()}"
         case ["h2g2any", msg, dst]:
-            return curves_bls.show2(hash_to_g2(unhex(msg), unhex(dst)))
+            point = hash_to_g2(unhex(msg), unhex(dst))
+            return "error" if point is None else curves_bls.show2(point)
         case ["coresign", sk, msg, dst]:
             return core_sign(int(sk), unhex(msg), unhex(dst))
         case ["coreverify", pk, msg, sig, dst]:
@@ -333,18 +322,4 @@ def answer(words):
             return bn_twist(int(seed))
         case ["swuroot", curve]:
             return " ".join(show(u) for u in swu_inputs(curve)) or "none"
-        case ["sphincscodeword", digest]:
-            code = unhex(digest)
-            digits = [(code[i // 4] >> (6 - 2 * (i % 4))) & 3 for i in range(64)]
-            return "".join(str(d) for d in digits) if sum(digits) == 128 else "none"
-        case ["sphincsadrs", kind, layer, tree, key, word2, word3]:
-            return curves_sphincs.adrs(
-                int(kind), int(layer), int(tree), int(key), int(word2), int(word3)
-            ).hex()
-        case ["sphincskey", layer, index]:
-            below, height, _ = curves_sphincs.LAYERS[int(layer)]
-            idx = int(index)
-            return f"{idx >> (below + height)} {(idx >> below) % 2**height}"
-        case ["xmssaddress", tau, mu, hi, lo]:
-            return curves_xmss.address(int(tau), int(mu), int(hi), int(lo)).hex()
     return None
