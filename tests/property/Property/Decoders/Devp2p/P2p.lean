@@ -281,7 +281,7 @@ def negotiates (oracle : Oracle) : Property IO := propertyM do
   let lens ← forAll genLens
   let id ← forAll (Gen.frequency [(1, Gen.nat (.constant 0 15)), (4, Gen.nat (.constant 16 60))])
   pure do
-    let offsets := negotiate (lengthOf lens) ours theirs
+    let offsets := sharedMessageOffsets (lengthOf lens) ours theirs
     let want ← oracle.ask ["p2p_negotiate", capsText ours, capsText theirs, lensText lens]
     offsetsText offsets === want
     let routed := match route (lengthOf lens) offsets id with
@@ -359,7 +359,7 @@ def large (oracle : Oracle) : Property IO := propertyM do
         let eth : Capability := ⟨"eth".toUTF8, 68⟩
         let hello : Hello := ⟨5, .empty, [eth], 0, Vector.replicate 64 1⟩
         let phase : Phase := .active hello hello snappy [(eth, 0x10)]
-        match receive (fun _ => 17) hello phase ((⟨#[0x11]⟩ : ByteArray) ++ data) with
+        match receiveFrame (fun _ => 17) hello phase ((⟨#[0x11]⟩ : ByteArray) ++ data) with
         | .ok (_, some (.capability c relative got), _) =>
           ensure (size ≤ 2 ^ 24) s!"{case}: a message of more than 16 MiB passes"
           ensure (c == eth && relative == 1 && got.size == size) s!"{case}: another message"
@@ -382,6 +382,8 @@ inductive ModelPhase where
 structure Session where
   ours : Hello
   lens : List Nat
+  /-- The static private key of the peer, whose public key the RLPx handshake gave. -/
+  remote : Nat
   phase : Phase
   model : ModelPhase
   /-- The frames delivered so far. -/
@@ -394,11 +396,15 @@ def genSession : Gen Session := do
     (String.toUTF8 <$> Gen.element ["eth", "snap", "les"]) (Gen.nat (.constant 0 2)))
   let lens ← Gen.list (.constant 1 4) (Gen.nat (.constant 1 9))
   let ours : Hello := ⟨version, "ours".toUTF8, caps, 0, ← genVector 64⟩
-  pure { ours, lens, phase := .awaitHello, model := .await }
+  let remote ← genSecret
+  pure { ours, lens, remote, phase := .awaitHello (publicOf remote), model := .await }
+
+/-- The node ID that the Hello of the peer must name: its static key of the RLPx handshake. -/
+def Session.remoteId (s : Session) : Vector UInt8 64 := Rlpx.encodePublicKey (publicOf s.remote)
 
 /-- EthLib's phase in the words of the model. -/
 def phaseText : Phase → String
-  | .awaitHello => "await"
+  | .awaitHello _ => "await"
   | .active _ theirs snappy offsets =>
     s!"active {capsText theirs.capabilities} {snappy} {offsetsText offsets}"
   | .closed reason => s!"closed {reason}"
@@ -408,7 +414,13 @@ abbrev Context := Oracle
 
 /-- What the reference and EthLib say of one frame in the state, compared.
 
-The model then moves as `rlpx.md` says, and EthLib's phase must be the model's. -/
+The model then moves as `rlpx.md` says, and EthLib's phase must be the model's.
+
+One rule is not of `rlpx.md`: the first Hello must name the static key of the RLPx handshake.
+
+A Hello with another node ID gets a Disconnect for an unexpected identity, and closes the session.
+
+Geth does the same after its protocol handshake, with `DiscUnexpectedIdentity`. -/
 def deliver (oracle : Oracle) (s : Session) (frame : ByteArray) : TestT IO Session := do
   annotate s!"frame data: {hex frame}"
   let (phase, theirs, snappy) : String × List Capability × Bool := match s.model with
@@ -418,7 +430,10 @@ def deliver (oracle : Oracle) (s : Session) (frame : ByteArray) : TestT IO Sessi
   let want ← oracle.ask ["p2p_receive", phase, capsText s.ours.capabilities, capsText theirs,
     lensText s.lens, flag snappy, hex frame]
   let s := { s with count := s.count + 1 }
-  match receive (lengthOf s.lens) s.ours s.phase frame with
+  -- The reference reads the node ID of a Hello, and the model compares it with the peer's key.
+  let stranger := phase == "await" && want.startsWith "hello|" &&
+    !want.endsWith s!"|{hexv s.remoteId}"
+  match receiveFrame (lengthOf s.lens) s.ours s.phase frame with
   | .error e =>
     ensure (refused want) s!"EthLib refuses with {repr e}, the reference reads {want}"
     classify "a frame before the Hello is refused" (phase == "await")
@@ -432,9 +447,10 @@ def deliver (oracle : Oracle) (s : Session) (frame : ByteArray) : TestT IO Sessi
       | some (.p2p m) => describe m
       | some (.capability c relative data) => s!"cap|{capText c}/{relative}|{hex data}"
       | none => "nothing"
-    got === want
-    actions === (if want == "ping" then [Action.sendPong] else [])
-    let model : ModelPhase := match event, s.model with
+    got === (if stranger then "nothing" else want)
+    actions === (if stranger then [Action.sendDisconnect .unexpectedIdentity]
+      else if want == "ping" then [Action.sendPong] else [])
+    let model : ModelPhase := if stranger then .closed (some 0x09) 0 else match event, s.model with
       | some (.p2p (.hello theirs)), .await =>
         .active theirs.capabilities
           (decide (s.ours.protocolVersion ≥ 5) && decide (theirs.protocolVersion ≥ 5))
@@ -448,7 +464,8 @@ def deliver (oracle : Oracle) (s : Session) (frame : ByteArray) : TestT IO Sessi
         pure s!"active {capsText theirs} {snappy} {offsets}"
       | .closed reason _ => pure s!"closed {reason}"
     phaseText next === expected
-    cover 22 "a Hello opens the session" (want.startsWith "hello")
+    cover 22 "a Hello opens the session" (want.startsWith "hello" && !stranger)
+    cover 2 "a Hello that names another key closes the session" stranger
     cover 7 "a Disconnect closes the session" (want.startsWith "disconnect")
     cover 9 "a Ping asks for a Pong" (want == "ping")
     cover 10 "a capability gets its message" (want.startsWith "cap")
@@ -493,11 +510,15 @@ instance : Command SendHello Session Context IO where
       (String.toUTF8 <$> Gen.element ["eth", "snap", "les", "wit"]) (Gen.nat (.constant 0 2)))
     let caps ← Gen.shuffle (part ++ more)
     let extra ← Gen.frequency [(4, pure []), (1, Gen.list (.constant 1 2) genOddItem)]
-    pure ⟨⟨version, "theirs".toUTF8, caps, 30303, ← genVector 64⟩, extra⟩
+    -- Most of the time the Hello names the key of the handshake, as it must.
+    let nodeId ← Gen.frequency [(7, pure s.remoteId), (1, genVector 64)]
+    pure ⟨⟨version, "theirs".toUTF8, caps, 30303, nodeId⟩, extra⟩
   next _ c s :=
     let snappy := decide (s.ours.protocolVersion ≥ 5) && decide (c.hello.protocolVersion ≥ 5)
     match s.model with
-    | .await => { s with model := .active c.hello.capabilities snappy }
+    | .await =>
+      if c.hello.nodeId = s.remoteId then { s with model := .active c.hello.capabilities snappy }
+      else { s with model := .closed (some 0x09) 0 }
     | _ => s
 
 /-- The peer sends a Disconnect, once the session has seen some frames.

@@ -306,7 +306,7 @@ def unframes (oracle : Oracle) : Property IO := propertyM do
   let cut ← forAll (Gen.frequency [(6, pure none), (1, some <$> Gen.nat (.constant 0 3))])
   pure do
     let declared := ((message.size : Int) + delta).toNat % 65536
-    let bytes : ByteArray := ⟨(Base.natToBytes 2 declared).toArray⟩ ++ message
+    let bytes : ByteArray := ⟨(Base.ByteOrder.toBE 2 declared).toArray⟩ ++ message
     let bytes := match cut with
       | some n => bytes.extract 0 n
       | none => bytes

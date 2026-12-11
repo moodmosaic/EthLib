@@ -116,7 +116,8 @@ def read_body(kind, body, hash_length):
         suites = items(r.vector(2, 2, 65534), lambda s: str(s.uint(2)))
         if r.take(2) != b"\x01\x00":
             raise RefusedError("legacy_compression_methods")
-        text = f"ch:{x(random)}:{x(session)}:[{','.join(suites)}]:{extensions(r, 8)}"
+        # RFC 9846 section 4.2.2 corrects the least length of RFC 8446 from 8 bytes to 7.
+        text = f"ch:{x(random)}:{x(session)}:[{','.join(suites)}]:{extensions(r, 7)}"
     elif kind == 2:
         if r.uint(2) != 0x0303:
             raise RefusedError("legacy_version")
@@ -128,7 +129,8 @@ def read_body(kind, body, hash_length):
         text = f"ee:{extensions(r, 0)}"
     elif kind == 13:
         context = r.vector(1, 0, 255)
-        text = f"cr:{x(context)}:{extensions(r, 2)}"
+        # RFC 9846 section 4.4.2 corrects the least length of RFC 8446 from 2 bytes to none.
+        text = f"cr:{x(context)}:{extensions(r, 0)}"
     elif kind == 11:
         context = r.vector(1, 0, 255)
         entries = items(r.vector(3, 0, 2**24 - 1), certificate_entry)

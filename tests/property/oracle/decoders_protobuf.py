@@ -4,6 +4,7 @@
 #                    package (its unknown fields of a message of no fields), and what was seen.
 # rpc <hex>          The RPC by a model of the libp2p schema with EthLib's documented choices, by
 #                    the protobuf package with that schema, its bytes written again, what was seen.
+# rpc_bound <cap>    The largest gossip message for a payload cap, from the consensus p2p interface.
 #
 # The schema is that of the libp2p specifications, written here as the table SCHEMA:
 #
@@ -421,4 +422,12 @@ def rpc(data):
     return f"{model} {package} {again} {features(seen)}"
 
 
-HANDLERS = {"pb_records": pb_records, "rpc": rpc}
+def rpc_bound(cap):
+    """The size that `max_message_size()` of the phase 0 p2p interface gives for a payload cap."""
+    cap = int(cap)
+    # `max_compressed_len(n)` is `32 + n + n / 6`, the worst case of a Snappy block of n bytes.
+    # Then 1024 bytes for framing and encoding, and 1 MiB at least in case the cap is small.
+    return str(max(32 + cap + cap // 6 + 1024, 1024 * 1024))
+
+
+HANDLERS = {"pb_records": pb_records, "rpc": rpc, "rpc_bound": rpc_bound}
