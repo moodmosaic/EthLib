@@ -5,7 +5,7 @@ import EthLib.Cryptography.Bls
 /-!
 # The arithmetic kernels against arithmetic on `Nat`
 
-Montgomery limbs, the extended Euclidean inverse, and the Jacobian formulas.
+The Montgomery forms, the extended Euclidean inverse, and the Jacobian formulas.
 
 The Jacobian formulas run on curves over small primes.
 
@@ -16,39 +16,65 @@ open Hedgehog Support EthLib EthLib.Cryptography
 
 namespace CurvesProperty.Kernels
 
-/-- Montgomery limbs of the base field of secp256k1 are the integers mod `p`. -/
+/-- The Montgomery form of the base field of secp256k1, on four words, is the integers mod `p`.
+
+The root of a number is one of its two roots, and a number that has none is no square.
+
+By Euler's criterion a number is a square mod `p` when its power `(p - 1) / 2` is not `p - 1`. -/
 def montgomery : Property IO := pureIO do
   let p := Secp256k1.Fp.modulus
-  let (a, b) ← forAll (Gen.zip (genNear p) (genNear p))
-  let (x, y) : Secp256k1.Fp.Montgomery × Secp256k1.Fp.Montgomery :=
-    (Montgomery.ofNat a, Montgomery.ofNat b)
+  -- The words hold `a R mod p`, so one operand in three is drawn by that form, at its edges.
+  let radix := 2 ^ 256 % p
+  let operand := Gen.frequency [(2, genNear p),
+    (1, (fun form => form % p * modPow p radix (p - 2) % p) <$> genNear p)]
+  let (a, b) ← forAll (Gen.zip operand operand)
+  let (c, d) ← forAll (Gen.zip operand operand)
+  let form (n : Nat) : Secp256k1.Montgomery := Secp256k1.Montgomery.ofFin (Fin.ofNat _ n)
+  let nat (x : Secp256k1.Montgomery) : Nat := (Secp256k1.Montgomery.toFin x).val
+  let (x, y) := (form a, form b)
+  let isSquare := modPow p a ((p - 1) / 2) != p - 1
   classify "a is p or more, so it is reduced" (a ≥ p)
   classify "a is zero mod p" (a % p == 0)
   classify "a + b is p or more" (a % p + b % p ≥ p)
   classify "a is below b, so the difference borrows" (a % p < b % p)
-  x.toNat === a % p
-  (x + y).toNat === (a + b) % p
-  (x - y).toNat === (a % p + p - b % p) % p
-  (x * y).toNat === a * b % p
-  (-x).toNat === (p - a % p) % p
-  (Montgomery.pow x b).toNat === modPow p a b
-  (Montgomery.inv x).toNat === modPow p a (p - 2)
-  (Montgomery.toFin x).val === a % p
-  (Montgomery.ofFin (M := Secp256k1.Fp.params) (Fin.ofNat _ a)).toNat === a % p
-  beNat (Montgomery.toBytesBE x) === a % p
+  let words := a % p * radix % p
+  classify "the words of a are odd, so the half adds p first" (words % 2 == 1)
+  classify "the words of a are within 3 of zero or of p" (words ≤ 3 || words + 3 ≥ p)
+  classify "a is a square" isSquare
+  classify "a is no square" (!isSquare)
+  nat x === a % p
+  nat (x + y) === (a + b) % p
+  nat (x - y) === (a % p + p - b % p) % p
+  nat (x * y) === a * b % p
+  nat x.square === a * a % p
+  nat x.halve * 2 % p === a % p
+  nat x.inv === modPow p a (p - 2)
+  nat (Secp256k1.Montgomery.productDiff x y (form c) (form d)) ===
+    (a * b + (p - c % p) * (d % p)) % p
+  nat (Secp256k1.Montgomery.productSubSquare x y (form c)) ===
+    (a * b + (p - c % p) * (c % p)) % p
+  match x.sqrt with
+  | some root =>
+    ensure isSquare "a number that is no square has a root"
+    nat root * nat root % p === a % p
+  | none => ensure (!isSquare) "a square has no root"
+  (Secp256k1.Fp.sqrt (Fin.ofNat _ a)).map (·.val) === x.sqrt.map nat
+  (Secp256k1.Fp.inv (Fin.ofNat _ a)).val === modPow p a (p - 2)
   ensure ((x == y) == (a % p == b % p)) "equality of forms is not equality mod p"
 
 /-- Bytes read at an offset are the number of the 32 bytes from there, with zeros past the end.
 
-The read gives nothing for a number of `p` or more. -/
+The read gives nothing for a number of `r` or more.
+
+The field is `Fr` of BLS12-381: the base field of secp256k1 no longer reads its bytes this way. -/
 def montgomeryBytes : Property IO := pureIO do
-  let p := Secp256k1.Fp.modulus
+  let p := Bls.Fr.modulus
   let a ← forAll (genNear p)
   -- The number is whole in three cases of four; a buffer that ends early reads zeros there.
   let (before, cut) ← forAll (Gen.zip (Gen.nat (.linear 0 5))
     (Gen.frequency [(3, Gen.nat (.constant 32 34)), (1, Gen.nat (.constant 0 31))]))
   let bytes := (ByteArray.mk (Array.replicate before 0xff) ++ beBytes 32 a).extract 0 (before + cut)
-  let read : Option Secp256k1.Fp.Montgomery := Montgomery.ofBytesBE bytes before
+  let read : Option Bls.Fr := Montgomery.ofBytesBE bytes before
   let value := beNat (bytes.extract before (before + 32)) * 256 ^ (32 - min cut 32)
   classify "read: a number below p" (value < p)
   classify "refused: exactly p" (value == p)
@@ -133,8 +159,8 @@ def jacobianOn (q : Nat) [NeZero q] : Property IO := pureIO do
     back j1 === p1
     back (Jacobian.add fa j1 j2) === modelAdd q a p1 p2
     back (Jacobian.double fa j1) === modelAdd q a p1 p1
-    back (Jacobian.mulBits fa 9 k j1) === modelMul q a k p1
-    back (Jacobian.mulAdd fa 9 k j1 l j2) ===
+    back (Jacobian.mulNat fa k j1) === modelMul q a k p1
+    back (Jacobian.mulAdd fa k j1 l j2) ===
       modelAdd q a (modelMul q a k p1) (modelMul q a l p2)
 
 end CurvesProperty.Kernels
