@@ -18,9 +18,12 @@ Round 3 replaced the word filter and the `stats` mode of round 1 by `HEDGEHOG_ON
 
 - `oracle/evm.py` drives the Python execution-specs (EELS), `ethereum-execution` 2.20.0.
   It has every fork from Frontier to BPO2, and was written apart from EthLib.
+  `tests/sources.toml` pins execution-specs at `391d8a05`, the tag `tests@v21.0.3`, and no release of `ethereum-execution` holds that revision: 2.20.0 is still the latest, so it stays the reference of these forks.
   A fork that changes only the consensus layer (Phase 0, Altair, Bellatrix) runs against the
   execution fork before it, and Petersburg against Constantinople, which is EELS's Petersburg.
-- `oracle/evm_amsterdam.py` drives the branch `forks/amsterdam` of EELS, at the revision that `oracle/requirements-evm.txt` names.
+- `oracle/evm_amsterdam.py` drives the fork `amsterdam` of EELS at the revision that `oracle/requirements-evm.txt` names: the pinned `391d8a05`, on the branch `forks/bogota`.
+  It was a revision of the branch `forks/amsterdam` when the findings were made, and "the branch" below names the tree that the oracle runs.
+  The oracle runs on it unchanged, and every property that passed at the earlier pin of `forks/amsterdam` passes at this one, at 1,000 cases.
   No release has Glamsterdam, and the fork is not final.
   EthLib's state tracker has the names of that branch, so the two are not fully independent.
 - `oracle/evm_inputs.py` builds call data for the precompiles from a recipe, with `py_ecc`,
@@ -76,7 +79,10 @@ One difference of a tracker was found, with no effect that I could show on a blo
 
 ### 1. OPEN: DELEGATECALL and STATICCALL record a read of the running account
 
-- Definition: `finishCall`, `EthLib/Execution/Evm/Call/Instructions.lean:252` (`let evm := recordAccountRead evm current`, before the balance check, for every kind of call).
+- Status on upstream master of 2026-12-11, with the reference at `391d8a05`: the property still fails, with the same reads on both sides.
+  A search of the issues of EthLib that day found none on this read.
+- Definition: `callerFrame`, `EthLib/Execution/Evm/Call/Instructions.lean:176` ("It records the read of its own account"), which `finishCallUsing` calls before the balance check, for every kind of call.
+  When the finding was made the read was a line of `finishCall`, `let evm := recordAccountRead evm current`.
 - Counterexample: at Glamsterdam, a frame at `c0de...` whose code is `PUSH1 0` five times, `PUSH20 a1a1...`, `PUSH1 0`, `DELEGATECALL`, with 100,000 gas.
 - EthLib's account reads after the frame: `a1a1...`, `c0de...`.
 - The reference's: `a1a1...`.
@@ -99,6 +105,8 @@ One difference of a tracker was found, with no effect that I could show on a blo
 
 - CREATE as the first frame at Glamsterdam (`processCreateMessage` with `StateGasMeter`): only CREATE and CREATE2 inside a call are compared there.
 - BPO3, BPO4 and BPO5: the release has no module for them, and EthLib gives them the rules of BPO2.
+- A creation at an address that holds storage alone: no generator of this driver puts an account at the address of a creation.
+  The release refuses such a creation and the pinned revision does not, as `findings/transition.md` says.
 - Which error halts a frame: only success, revert and halt are compared, since the two sides name errors differently.
 - The warm sets after a run are seen only through the gas of later instructions.
 - `simulatedLogs`, the precompile overrides of a simulation and `blobGasPrice`: no reference.
@@ -1292,6 +1300,8 @@ Generated properties cover the parameters that no walk fits:
 
 Cases are those of `lake exe evm-property 1000`: 89 properties and about 42,000 cases, in 17 minutes on a loaded machine, and one more property that must fail.
 Every row passes.
+On upstream master of 2026-12-11, with the branch at `391d8a05`, the same 89 pass and the one fails: a run of 1,000 took 6 minutes, and a run of 100 takes under a minute.
+The rebase changed no property: a blob schedule now counts its blobs in 64 bits, a versioned hash is a structure, and the observer of a run also sees the end of each message, which the trace ignores.
 
 | Property | EthLib definitions | Varied | Reference | Cases |
 | --- | --- | --- | --- | --- |
