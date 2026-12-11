@@ -393,7 +393,7 @@ def poly1305 (oracle : Oracle) : Property IO := propertyM do
   pure do
     let tag := ChaCha20Poly1305.poly1305 (vec 32 key) msg
     hexv tag === (← oracle.ask ["poly1305", hex key, hex msg])
-    Base.bytesToUint tag === (acc + pad) % 2 ^ 128
+    Base.ByteOrder.ofLE tag === (acc + pad) % 2 ^ 128
 
 /-- Count the case under the classes of an AEAD call: the additional data and the text.
 
@@ -465,7 +465,7 @@ def genU : Gen ByteArray := do
     (2, (2 ^ 255 - 19 + ·) <$> Gen.nat (.constant 0 18)),
     (1, pure 9), (1, Gen.element [2, 2 ^ 255 - 20, 2 ^ 255 - 1])]
   let high ← Gen.bool
-  pure (unvec (Base.uintToBytes 32 (if high then u + 2 ^ 255 else u)))
+  pure (unvec (Base.ByteOrder.toLE 32 (if high then u + 2 ^ 255 else u)))
 
 /-- X25519 is the function of RFC 7748 §5.
 
@@ -476,7 +476,7 @@ def x25519 (oracle : Oracle) : Property IO := propertyM do
   let scalar ← forAll (genBytesOf 32)
   let u ← forAll genU
   let p := 2 ^ 255 - 19
-  let uNat := Base.bytesToUint (vec 32 u)
+  let uNat := Base.ByteOrder.ofLE (vec 32 u)
   let low := uNat % 2 ^ 255
   classify "u: the high bit is set, to be masked" (uNat ≥ 2 ^ 255)
   classify "u: not canonical, p to 2^255 - 1" (low ≥ p)
@@ -491,6 +491,6 @@ def x25519 (oracle : Oracle) : Property IO := propertyM do
     classify "the result is zero" (shared.toList.all (· == 0))
     hexv shared === (← oracle.ask ["x25519", hex scalar, hex u])
     hexv (X25519.publicKey (vec 32 scalar))
-      === (← oracle.ask ["x25519", hex scalar, hexv (Base.uintToBytes 32 9)])
+      === (← oracle.ask ["x25519", hex scalar, hexv (Base.ByteOrder.toLE 32 9)])
 
 end HashesProperty

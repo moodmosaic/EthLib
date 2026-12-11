@@ -41,7 +41,8 @@ def keccakRates (oracle : Oracle) : Property IO := propertyM do
   labelLength "message" rate msg.size
   labelSpongePadding rate msg.size
   pure do
-    let s := Keccak.spongeAbsorb Keccak.keccakF rate msg
+    let s := Id.run (Keccak.Internal.spongeAbsorb (fun state => pure (Keccak.keccakF state)) rate
+      msg.size (Keccak.Internal.laneAt msg))
     let lanes := [s.a0, s.a1, s.a2, s.a3, s.a4, s.a5, s.a6, s.a7, s.a8, s.a9, s.a10, s.a11, s.a12,
       s.a13, s.a14, s.a15, s.a16, s.a17, s.a18, s.a19, s.a20, s.a21, s.a22, s.a23, s.a24]
     -- A lane is eight bytes of the state, the low byte first.
@@ -79,17 +80,17 @@ def crc (oracle : Oracle) : Property IO := propertyM do
   pure do
     toString (Crc32.crc32 msg).toNat === (← oracle.ask ["crc32", hex msg])
     toString (Crc32c.crc32c msg).toNat === (← oracle.ask ["crc32c", hex msg])
-    Base.bytesToUint (Crc32c.digest msg) === (Crc32c.crc32c msg).toNat
-    Base.bytesToUint (Crc32.digest msg) === (Crc32.crc32 msg).toNat
+    Base.ByteOrder.ofLE (Crc32c.digest msg) === (Crc32c.crc32c msg).toNat
+    Base.ByteOrder.ofLE (Crc32.digest msg) === (Crc32.crc32 msg).toNat
 
 /-- The 64-bit words that bytes spell, 8 bytes each, the first least significant. -/
 def words64 (n : Nat) (bytes : ByteArray) : Vector UInt64 n :=
   Vector.ofFn fun i => UInt64.ofNat
-    (Base.bytesToUint (vec 8 (bytes.extract (8 * i.val) (8 * i.val + 8))))
+    (Base.ByteOrder.ofLE (vec 8 (bytes.extract (8 * i.val) (8 * i.val + 8))))
 
 /-- The bytes of 64-bit words, the least significant first. -/
 def unwords64 {n : Nat} (words : Vector UInt64 n) : ByteArray :=
-  ⟨words.toArray.flatMap fun w => (Base.uintToBytes 8 w.toNat).toArray⟩
+  ⟨words.toArray.flatMap fun w => (Base.ByteOrder.toLE 8 w.toNat).toArray⟩
 
 /-- The number of rounds of F: none, those around the 10 rows of the schedule, 12, or more.
 
@@ -134,8 +135,8 @@ def hmac (oracle : Oracle) : Property IO := propertyM do
   labelLength "message" 64 msg.size
   pure do
     let expected ← oracle.ask ["hmac", hex key, hex msg]
-    hex (Hmac.hmac key msg) === expected
-    hexv (Hmac.hmac32 key msg) === expected
+    hex (Hmac.hmacSha256Bytes key msg) === expected
+    hexv (Hmac.hmacSha256 key msg) === expected
 
 /-- An output length: none, around a block of 32 bytes, or around a limit. -/
 def genOutLen (limit : Nat) : Gen Nat :=
@@ -223,7 +224,7 @@ def pbkdf2 (oracle : Oracle) : Property IO := propertyM do
   classify "password: longer than a block, hashed first" (password.size > 64)
   classify "salt: empty" salt.isEmpty
   pure do
-    let got := Pbkdf2.pbkdf2 password salt count length
+    let got := Pbkdf2.pbkdf2Sha256 password salt count length
     labelOutcome got
     answerOf got
       === (← oracle.ask ["pbkdf2", hex password, hex salt, toString count, toString length])
