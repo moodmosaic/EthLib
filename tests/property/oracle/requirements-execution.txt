@@ -4,12 +4,15 @@
 ethereum-execution==2.20.0
 ethereum-rlp==0.1.7
 ethereum-types==0.4.1
+mypy-extensions==1.1.0
 typing_extensions==4.16.0
 eth-account==0.14.0
 eth-bloom==4.0.0
 trie==4.0.0
 eth-rlp==3.0.0
 eth-abi==6.0.0
+parsimonious==0.10.0
+regex==2026.12.10
 eth-keyfile==0.10.0
 eth-utils==6.0.0
 eth-typing==6.0.0
@@ -18,6 +21,6 @@ hexbytes==2.0.0
 bitarray==3.12.4
 sortedcontainers==2.4.0
 ruff==0.17.5
-# BPO3 to Hegotá: oracle/execution_amsterdam.py runs the branch forks/amsterdam of EELS, which
+# BPO3 to Hegotá: oracle/execution_amsterdam.py runs EELS at the pinned commit, which
 # oracle/requirements-evm.txt installs under .venv/evm-amsterdam.
 # Without it the driver skips those forks and says so.

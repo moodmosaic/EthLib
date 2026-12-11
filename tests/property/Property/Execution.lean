@@ -14,7 +14,9 @@ import Property.Execution.State
 
 A run of 1,000 cases or more also asks the minimums of coverage.
 
-The forks after BPO2 are compared with a branch of the reference, if it is installed.
+The forks after BPO2 are compared with a later revision of the reference, if it is installed.
+
+The group `execution: findings` then holds the property that must fail.
 -/
 
 open Hedgehog Support ExecutionProperty
@@ -24,7 +26,7 @@ def main (args : List String) : IO UInt32 := do
   -- The minimums of coverage are those of a run of 1,000 cases, and hold from there on.
   longRun.set (1000 ≤ cases)
   let oracle ← Oracle.start "execution"
-  -- The later branch of the reference, for the forks that no release has, if it is installed.
+  -- The later revision of the reference, for the forks that no release has, if it is installed.
   let specs := (← IO.getEnv "ETHLIB_AMSTERDAM_SPECS").getD ".venv/evm-amsterdam"
   let late ← if ← System.FilePath.pathExists specs then
       some <$> Oracle.start "execution_amsterdam"
@@ -85,4 +87,11 @@ def main (args : List String) : IO UInt32 := do
   let scenarios ← checkGroup "execution: scenarios" (trackerForks.map fun fork =>
     (s!"scenario: the tracker beside state.py at {fork.2}",
       (trackerScenario .madhouse ⟨oracle, fork⟩).withTests cases)) selection
+  -- Each property of this group disagrees with the reference, and must fail: see the findings.
+  --
+  -- The group does not change the exit code, and needs the later revision of the reference.
+  if late.isSome then
+    let _ ← checkGroup "execution: findings (each must fail)" [
+      ("finding: a body holds a legacy transaction as a byte string, from Glamsterdam",
+        (bodyLegacyBytes oracles).withTests (max cases 100))] selection (mustFail := true)
   pure (if ok && tries && proofs && scenarios then 0 else 1)
