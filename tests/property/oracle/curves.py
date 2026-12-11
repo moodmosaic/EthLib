@@ -15,8 +15,6 @@ import curves_bls  # noqa: E402
 import curves_extra  # noqa: E402
 import curves_kzg  # noqa: E402
 import curves_model as model  # noqa: E402
-import curves_sphincs  # noqa: E402
-import curves_xmss  # noqa: E402
 from cryptography.exceptions import InvalidSignature  # noqa: E402
 from cryptography.hazmat.primitives import hashes  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec, utils  # noqa: E402
@@ -209,8 +207,6 @@ def answer(words):
     return (
         curves_bls.answer(words)
         or curves_kzg.answer(words)
-        or curves_xmss.answer(words)
-        or curves_sphincs.answer(words)
         or curves_extra.answer(words)
         or "error unknown command"
     )
