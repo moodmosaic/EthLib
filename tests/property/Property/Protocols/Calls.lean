@@ -324,12 +324,12 @@ def steps (world : World) (checks : SignatureChecks) : List (Call world.preset) 
     .ofState (processEffectiveBalanceUpdates s),
   plain "process_slashings_reset" (allForks) fun _ s => .ofState (processSlashingsReset s),
   plain "process_randao_mixes_reset" (allForks) fun _ s => .ofState (processRandaoMixesReset s),
-  plain "process_historical_roots_update" (forksBefore .shapella) fun _ s =>
-    .ofState (processHistoricalRootsUpdate s),
+  plain "process_historical_roots_update" (forksBefore .shapella) fun fork s =>
+    if h : fork < .shapella then .ofState (processHistoricalRootsUpdate s h) else .absent,
   plain "process_historical_summaries_update" (forksFrom .shapella) fun fork s =>
     if h : .shapella ≤ fork then .ofState (processHistoricalSummariesUpdate s h) else .absent,
-  plain "process_participation_record_updates" (forksBefore .altair) fun _ s =>
-    .ofState (processParticipationRecordUpdates s),
+  plain "process_participation_record_updates" (forksBefore .altair) fun fork s =>
+    if h : fork < .altair then .ofState (processParticipationRecordUpdates s h) else .absent,
   plain "process_participation_flag_updates" (forksFrom .altair) fun fork s =>
     if h : .altair ≤ fork then .state (processParticipationFlagUpdates s h) else .absent,
   plain "process_sync_committee_updates" (forksFrom .altair) fun fork s =>
@@ -376,9 +376,9 @@ def accessors (world : World) (checks : SignatureChecks) : List (Call world.pres
   plain "get_total_active_balance" allForks fun _ s =>
     .ofValue showNumber (getTotalActiveBalance s),
   plain "get_validator_churn_limit" allForks fun _ s =>
-    .value (showNumber (getValidatorChurnLimit world.config s)),
+    .ofValue showNumber (getValidatorChurnLimit world.config s),
   plain "get_validator_activation_churn_limit" (forksFrom .dencun) fun _ s =>
-    .value (showNumber (getValidatorActivationChurnLimit world.config s)),
+    .ofValue showNumber (getValidatorActivationChurnLimit world.config s),
   plain "get_balance_churn_limit" (forksFrom .pectra) fun _ s =>
     .ofValue showNumber (getBalanceChurnLimit world.config s),
   plain "get_activation_exit_churn_limit" (forksFrom .pectra) fun _ s =>

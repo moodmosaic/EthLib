@@ -22,8 +22,10 @@ open Hedgehog Support EthLib EthLib.Base EthLib.Consensus EthLib.Serialization.S
 namespace ProtocolsProperty
 
 /-- A setup of KZG that no rule here reads. -/
-def unusedSetup : Cryptography.Kzg.TrustedSetup :=
-  ⟨Vector.replicate _ default, Vector.replicate _ default, Vector.replicate _ default⟩
+def unusedSetup : Cryptography.Kzg.TrustedSetup where
+  g1LagrangeBrp := Vector.replicate _ default
+  g1Monomial := Vector.replicate _ default
+  g2Monomial := Vector.replicate _ default
 
 /-- A verdict as the oracle writes it. -/
 def verdictText : Except ForkChoiceError (Networking.Gossip.ValidationResult × Seen) → String
@@ -83,8 +85,10 @@ def gossipCalls (world : World) (checks : SignatureChecks) : List (Call world.pr
         | .error e => .broken s!"EthLib refuses the anchor that the reference takes: {e}"
         | .ok store =>
           let timeMs := store.timeMs + aheadText.toNat!.toUInt64 * config.SLOT_DURATION_MS
+          -- No rule here reads the block hash of an envelope.
           let check (seen : Seen) :=
-            validateGossipMessage config checks unusedSetup seen store ∅ timeMs message
+            validateGossipMessage config checks unusedSetup (fun _ => none) seen store ∅ timeMs
+              message
           let first := check {}
           let seen := match first with
             | .ok (_, next) => next

@@ -61,6 +61,9 @@ def duties (world : World) (checks : SignatureChecks) : List (Call world.preset)
   let config := world.config
   let slotsPerEpoch := world.preset.SLOTS_PER_EPOCH
   let genOffset := num (Gen.nat (.constant 0 (shape.slots - 1)))
+  -- The committee of the slot after signs in a slot, so the last slot of an epoch is an edge.
+  let genSigningOffset := num (Gen.frequency [(2, Gen.nat (.constant 0 (shape.slots - 1))),
+    (1, pure (shape.slots - 1))])
   [numbered "get_committee_assignment" allForks
       [Gen.frequency [(8, genNear), (1, genAccessorEpoch shape)], genMember shape] fun _ s f =>
       match f with
@@ -84,12 +87,14 @@ def duties (world : World) (checks : SignatureChecks) : List (Call world.preset)
           .ofValue showBool (isAssignedToSyncCommittee s h epoch validator)
         else .absent
       | _ => badArity,
-    numbered "compute_subnets_for_sync_committee" (forksFrom .altair) [genMember shape]
-      fun fork s f =>
+    numbered "compute_subnets_for_sync_committee" (forksFrom .altair)
+      [Gen.frequency [(4, genNear), (2, genAccessorEpoch shape)], genSigningOffset,
+        genMember shape] fun fork s f =>
       match f with
-      | [validator] =>
+      | [epoch, offset, validator] =>
         if h : .altair ≤ fork then
-          .ofValue showNumbers (computeSubnetsForSyncCommittee s h validator)
+          .ofValue showNumbers
+            (computeSubnetsForSyncCommittee s h (epoch * slotsPerEpoch + offset) validator)
         else .absent
       | _ => badArity,
     numbered "get_ptc" (forksFrom .glamsterdam)
@@ -198,5 +203,19 @@ def acrossCalls (world : World) (checks : SignatureChecks) : List (Call world.pr
             (if crossed = 0 then "no fork crossed" else s!"forks crossed: {crossed}")
         | _, _ => .broken "EthLib cannot hash or write the state after"
     | _ => badArity⟩]
+
+/-- The two duties on which EthLib leaves the pinned consensus-specs on purpose.
+
+The suffix of a name makes the oracle call the pinned function as it is.
+
+EthLib refuses a slot whose sync committee the state does not hold, where the pinned one answers.
+
+EthLib skips an index outside the registry in the custody requirement, where the pinned one fails.
+
+So a property of these calls must fail: findings 4 and 5 of `findings/protocols.md`. -/
+def pinnedDuties (world : World) (checks : SignatureChecks) : List (Call world.preset) :=
+  ["compute_subnets_for_sync_committee", "get_validators_custody_requirement"].filterMap
+    fun name => ((duties world checks).find? (·.name == name)).map fun call =>
+      { call with name := name ++ ":pinned" }
 
 end ProtocolsProperty
