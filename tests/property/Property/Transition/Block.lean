@@ -68,14 +68,14 @@ def daoBlock : Nat := 1920000
 
 The chain of the DAO Fork is at Homestead before the block of the fork.
 
-The chain sets the blob schedule that is given, from its first block. -/
+The chain sets the blob schedule that is given, from its first block, under no fork of a file. -/
 def configOf (fork : Fork) (schedule : Option Schedule := none) : ChainConfig where
   chainId := 1
   depositContractAddress := depositAddress
   activations := if fork = .daoFork then [(.homestead, .block 0), (.daoFork, .block daoBlock)]
     else [(fork, .block 0)]
   blobSchedules := if h : .dencun ≤ fork then
-      (if schedule.isSome then [(.time 0, scheduleAt fork h schedule)] else [])
+      (if schedule.isSome then [(none, .time 0, scheduleAt fork h schedule)] else [])
     else []
 
 /-- The fork of a block number on the chain of a fork. -/

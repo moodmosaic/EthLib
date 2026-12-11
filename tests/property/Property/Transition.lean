@@ -43,13 +43,16 @@ def main (args : List String) : IO UInt32 := do
         ("a transaction at Glamsterdam leaves what the reference leaves",
           (oneTransaction setup (some fork)).withTests cases),
         ("a block at Glamsterdam is valid as in the reference, and leaves the same state",
-          (wholeBlock setup (some fork)).withTests cases)] selection
+          (wholeBlock setup (some fork)).withTests cases),
+        ("a creation over storage alone at Glamsterdam ends as in the branch",
+          (storageOnlyCreation setup).withTests (min cases 100))] selection
     | none =>
       IO.println "Glamsterdam is skipped: see oracle/requirements-evm.txt for its reference."
       pure true
-  -- A difference that EthLib documents: it must fail, and the group says so if it stops.
-  if setup.glamsterdam.isSome then
-    let _ ← checkGroup "transition: known differences (expected to fail)" [
-      ("DOC: a creation over storage alone at Glamsterdam ends as in the branch",
-        (storageOnlyCreation setup).withTests 100)] selection (mustFail := true)
+  -- A difference of the release from the revision that EthLib pins.
+  --
+  -- It must fail, and the group says so if it stops.
+  let _ ← checkGroup "transition: known differences (expected to fail)" [
+    ("PIN: a creation over storage alone ends as in the release of the reference",
+      (storageOnlyCreationRelease setup).withTests 100)] selection (mustFail := true)
   pure (if ok && scenarios && glamsterdam then 0 else 1)
