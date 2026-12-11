@@ -26,14 +26,12 @@ open Hedgehog Support EthLib EthLib.Base EthLib.Consensus EthLib.Serialization.S
 
 namespace ListsProperty
 
-/-- The oracle and the preset of a scenario. -/
-structure Node where
+/-- The oracle of a scenario at a preset. -/
+structure Node (preset : Preset) where
   /-- The oracle. -/
   oracle : Oracle
   /-- The preset, as the oracle takes it. -/
   presetKey : String
-  /-- The preset. -/
-  preset : Preset
   /-- Whether the run is long enough to ask for the minimums of coverage. -/
   long : Bool
 
@@ -50,12 +48,13 @@ structure Sent where
   deriving Repr, BEq
 
 /-- The state of a scenario: the lists sent so far, and EthLib's store. -/
-structure Frame where
+structure Frame (preset : Preset) where
   /-- The lists sent so far, the latest first. -/
   sent : List Sent := []
   /-- The store. -/
-  store : InclusionListStore := .empty
-  deriving Inhabited
+  store : InclusionListStore preset := .empty
+
+instance {preset : Preset} : Inhabited (Frame preset) := ⟨{}⟩
 
 /-- The dependent root of a number, as the oracle makes it. -/
 def rootOf (number : Nat) : Root :=
@@ -66,13 +65,13 @@ def rootOf (number : Nat) : Root :=
 def short (root : Root) : String := String.ofList ((hex ⟨root.toArray⟩).toList.take 8)
 
 /-- The transactions that count at a key, sorted, as the oracle writes them. -/
-def transactionsText (store : InclusionListStore) (slot : Consensus.Slot) (root : Root)
-    (onlyTimely : Bool) : String :=
+def transactionsText {preset : Preset} (store : InclusionListStore preset)
+    (slot : Consensus.Slot) (root : Root) (onlyTimely : Bool) : String :=
   let shown := (store.transactions slot root onlyTimely).map fun t => hex ⟨t.data⟩
   ",".intercalate (shown.toArray.qsort (· < ·)).toList
 
 /-- What the oracle writes of its own store, for the keys that got a list. -/
-def view (frame : Frame) : String :=
+def view {preset : Preset} (frame : Frame preset) : String :=
   let keys := (frame.sent.map fun sent => (sent.slot, sent.root)).eraseDups
   let ordered := keys.toArray.qsort fun a b =>
     a.1 < b.1 || (a.1 == b.1 && hex ⟨(rootOf a.2).toArray⟩ < hex ⟨(rootOf b.2).toArray⟩)
@@ -88,20 +87,21 @@ def view (frame : Frame) : String :=
   if parts.isEmpty then "-" else " ".intercalate parts
 
 /-- Send a list to both stores, and compare them after. -/
-def send (node : Node) (frame : Frame) (sent : Sent) (timely : Bool) : TestT IO Frame := do
+def send {preset : Preset} (node : Node preset) (frame : Frame preset) (sent : Sent)
+    (timely : Bool) : TestT IO (Frame preset) := do
   let numbers := if sent.transactions.isEmpty then "-"
     else ",".intercalate (sent.transactions.map toString)
   let answer ← node.oracle.ask ["pi_receive", toString sent.slot, toString sent.root,
     toString sent.member, numbers, if timely then "1" else "0"]
   let [listHex, expected] := answer.splitOn "\t" | failWith "pi_receive: a malformed answer"
   let some bytes := unhex? listHex | failWith "the oracle sent no hexadecimal list"
-  match SszType.deserialize SignedInclusionList bytes with
+  match SszType.deserialize (SignedInclusionList preset) bytes with
   | .error e => failWith s!"EthLib does not read the list of the reference: {repr e}"
   | .ok signed =>
     let slot := sent.slot.toUInt64
     let root := rootOf sent.root
     let before := (frame.store.equivocators slot root).length
-    let store := frame.store.process signed timely
+    let store := frame.store.processInclusionList signed timely
     cover (if node.long then 10 else 0) "a list was equivocated"
       ((store.equivocators slot root).length > before)
     classify "a first list of a member"
@@ -110,8 +110,10 @@ def send (node : Node) (frame : Frame) (sent : Sent) (timely : Bool) : TestT IO 
     view frame === expected
     pure frame
 
-/-- A list from a member, mostly a new one. -/
-structure Receive where
+/-- A list from a member, mostly a new one.
+
+The preset of a command is that of the store it runs on. -/
+structure Receive (preset : Preset) where
   /-- What the list holds. -/
   sent : Sent
   /-- Whether it came before the deadline. -/
@@ -121,7 +123,7 @@ structure Receive where
 /-- The transactions of a list: a few of a pool of eight, so that lists share some. -/
 def genTransactions : Gen (List Nat) := Gen.list (.linear 0 5) (Gen.nat (.constant 0 7))
 
-instance : Command Receive Frame Node IO where
+instance {preset : Preset} : Command (Receive preset) (Frame preset) (Node preset) IO where
   apply node c frame := send node frame c.sent c.timely
   label c := s!"RECEIVE({repr c.sent}, timely {c.timely})"
   build _ := do
@@ -132,7 +134,7 @@ instance : Command Receive Frame Node IO where
       Gen.frequency [(3, pure true), (1, pure false)]
 
 /-- A list that a member already sent, once more or with other transactions. -/
-structure Repeat where
+structure Repeat (preset : Preset) where
   /-- Which of the lists sent so far, counted from the latest. -/
   back : Nat
   /-- The transactions to send in place of the first ones, if any. -/
@@ -141,7 +143,7 @@ structure Repeat where
   timely : Bool
   deriving Repr
 
-instance : Command Repeat Frame Node IO where
+instance {preset : Preset} : Command (Repeat preset) (Frame preset) (Node preset) IO where
   check _ c frame := c.back < frame.sent.length
   apply node c frame :=
     match frame.sent[c.back]? with
@@ -157,7 +159,7 @@ instance : Command Repeat Frame Node IO where
     Repeat.mk back other <$> Gen.bool
 
 /-- The bits of a committee, and whether given bits include them. -/
-structure Bits where
+structure Bits (preset : Preset) where
   /-- The slot. -/
   slot : Nat
   /-- The number of the dependent root. -/
@@ -168,12 +170,12 @@ structure Bits where
   bits : List Bool
   deriving Repr
 
-instance : Command Bits Frame Node IO where
+instance {preset : Preset} : Command (Bits preset) (Frame preset) (Node preset) IO where
   apply node c frame := do
-    let size := node.preset.INCLUSION_LIST_COMMITTEE_SIZE.toNat
-    let committee : InclusionListCommittee node.preset :=
+    let size := preset.INCLUSION_LIST_COMMITTEE_SIZE.toNat
+    let committee : InclusionListCommittee preset :=
       Vector.ofFn fun i => (c.committee.getD (i.val % c.committee.length) 0).toUInt64
-    let given : InclusionListBits node.preset :=
+    let given : InclusionListBits preset :=
       ⟨Vector.ofFn fun i => c.bits.getD (i.val % c.bits.length) false⟩
     let expected ← node.oracle.ask ["pi_bits", toString c.slot, toString c.root,
       ",".intercalate ((List.range size).map fun i =>
@@ -201,10 +203,11 @@ instance : Command Bits Frame Node IO where
 def madhouse (oracle : Oracle) (long : Bool := true) : Property IO := propertyM do
   let presetKey ← forAllWith id (Gen.element ["minimal", ProtocolsProperty.oddTime,
     ProtocolsProperty.tiny, ProtocolsProperty.shortMainnet])
-  let node : Node :=
-    ⟨oracle, presetKey, (ProtocolsProperty.World.ofKeys presetKey "-").preset, long⟩
-  (scenario .madhouse node [Command.gen Receive, Command.gen Receive, Command.gen Repeat,
-    Command.gen Repeat, Command.gen Bits] (.linear 1 100) fun frame => do
+  let preset := (ProtocolsProperty.World.ofKeys presetKey "-").preset
+  let node : Node preset := ⟨oracle, presetKey, long⟩
+  (scenario .madhouse node [Command.gen (Receive preset), Command.gen (Receive preset),
+    Command.gen (Repeat preset), Command.gen (Repeat preset), Command.gen (Bits preset)]
+    (.linear 1 100) fun frame => do
       let _ ← node.oracle.ask ["pi_init", presetKey]
       pure frame).test
 

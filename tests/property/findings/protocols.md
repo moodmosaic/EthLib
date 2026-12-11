@@ -2,7 +2,9 @@
 
 The driver is `Property/Protocols.lean`, with its modules under `Property/Protocols/`.
 The oracle is `oracle/protocols.py`, with the modules `oracle/protocols_*.py` that it names.
-The reference is the executable consensus-specs (`eth_consensus_specs`) at the commit that `tests/sources.toml` pins, as `oracle/requirements-protocols.txt` lists it.
+The reference is the executable consensus-specs (`eth_consensus_specs`) at the commit that `tests/sources.toml` pins (`36888ee8`, v1.7.0-beta.5), as `oracle/requirements-protocols.txt` lists it.
+It is the release `eth-consensus-specs==1.7.0b5` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which the oracle builds its presets from and which an install from the commit does not have.
+It runs on `eth-ssz-specs` 0.2.0, from ssz-specs at `ce349963`, which `tests/sources.toml` pins too; the release declares `eth-ssz-specs==0.1.0`, and the vectors of consensus-specs are generated on 0.1.0.
 
     cd tests/property
     lake build protocols-property
@@ -11,16 +13,16 @@ The reference is the executable consensus-specs (`eth_consensus_specs`) at the c
     HEDGEHOG_ONLY=process_slashings lake exe protocols-property 1000
     HEDGEHOG_ONLY=... HEDGEHOG_RECHECK="size seed gamma" lake exe protocols-property
 
-The groups are `epoch`, `epoch-settled`, `operations`, `blocks`, `blocks-gloas`, `accessors`, `mutators`, `upgrades`, `whole-blocks`, `duties`, `across`, `light-client`, `gossip`, `real-bls`, `between`, `mainnet`, `pure`, `lists`, `confirmation` and `optimistic`.
+The groups are `epoch`, `epoch-settled`, `operations`, `blocks`, `blocks-gloas`, `accessors`, `mutators`, `upgrades`, `whole-blocks`, `duties`, `across`, `light-client`, `gossip`, `real-bls`, `between`, `mainnet`, `pure`, `lists`, `confirmation`, `optimistic` and `findings`, whose properties must fail.
 `PROTOCOLS_LOG=file` makes the oracle write every command it gets, and `ORACLE_REASONS=1` makes it print where the reference refused.
 
 ## Result
 
-No property found a place where EthLib computes something other than its source defines.
+No property found a place where EthLib computes something other than its source defines, apart from three documented and deliberate deviations from the pinned consensus-specs (findings 4, 5 and 6).
 So a bug that remains is not in what this driver reaches, or it needs an input that these generators do not make.
-There is no group of findings, since nothing is pinned as a disagreement.
-Every failure met on the way was a mistake of the harness; "Harness mistakes" lists them.
-Three places where EthLib differs from the pinned consensus-specs on purpose are under "Findings", so that the next round does not meet them as failures.
+The group `findings` holds one property for each of the three, compared with the pinned function as it is, and each must fail.
+In the other groups the reference of those three was given EthLib's choice, so that the rest of each function is still compared.
+Every other failure met on the way was a mistake of the harness; "Harness mistakes" lists them.
 
 ## What is new against the earlier rounds
 
@@ -94,7 +96,7 @@ An upgrade that copies the payload header field by field was compared on zero he
 `ptc` gives a state the window of payload committees that its registry has.
 
 A whole block (`oracle/protocols_blocks.py`) has every field of its payload filled from a seed, with transactions of lengths around a chunk, and holds up to several operations of each kind, picked so that most fit the state.
-From Gloas a block may hold more operations than a block may, which each step must refuse by its own count.
+From Gloas a block may hold more operations than a block may: the pinned consensus-specs refuses it by a count in each step, and EthLib when it reads the list (finding 6).
 The execution layer of both sides accepts, refuses, or answers from a digest of the request it is given: the root of the payload, the versioned hashes, the parent beacon block root and the typed request lists.
 A request with a wrong versioned hash or a wrong list then gets another answer on one side.
 `state_transition` runs a signed block some slots ahead, with the signature and the state root checked or not.
@@ -120,10 +122,46 @@ The optimistic store and the store of inclusion lists are `Command` scenarios in
 
 ## What was tested
 
-The label shares are percentages of the cases of the last run.
+The tables of the groups are those of the last run at 1,000 cases, which was at v1.7.0-beta.4, and the label shares are percentages of its cases.
+Their 381 rows are 333 properties: `real-bls`, `between` and `mainnet` ran in parts, and a property of two parts has two rows.
 A minimum in a label is the one in force at that run; the minimums of the rule were lowered after it, to a third of what it showed.
 `changed` and `unchanged` say whether the call changed the state, `refused` that both sides refused, `value` that the call returned a value, `skipped` that the reference has no such call or the oracle could build no argument.
 Every property of a call draws its fork among those that have the call, and its preset and configuration as above.
+
+### The run at v1.7.0-beta.5
+
+Each group ran as a process of its own, four at a time, from `tests/property`, as `PROTOCOLS_GROUP=<group> .lake/build/bin/protocols-property <count>`.
+A property of `real-bls` runs a quarter of the count, one of `mainnet` a twentieth, and the shuffle of a whole list a tenth.
+The scenarios ask for the minimums of their labels from a count of 100, so `confirmation` ran without them.
+
+| Group | Count | Properties | Cases of a property | Cases | Seconds | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| `epoch` | 100 | 21 | 100 | 2100 | 121 | pass |
+| `epoch-settled` | 100 | 21 | 100 | 2100 | 100 | pass |
+| `operations` | 100 | 15 | 100 | 1500 | 88 | pass |
+| `blocks` | 100 | 1 | 100 | 100 | 13 | pass |
+| `blocks-gloas` | 100 | 1 | 100 | 100 | 28 | pass |
+| `accessors` | 100 | 28 | 100 | 2800 | 128 | pass |
+| `mutators` | 100 | 8 | 100 | 800 | 66 | pass |
+| `upgrades` | 100 | 8 | 100 | 800 | 64 | pass |
+| `whole-blocks` | 100 | 4 | 100 | 400 | 33 | pass |
+| `duties` | 100 | 14 | 100 | 1400 | 83 | pass |
+| `across` | 100 | 1 | 100 | 100 | 6 | pass |
+| `light-client` | 100 | 1 | 100 | 100 | 22 | pass |
+| `gossip` | 100 | 1 | 100 | 100 | 23 | pass |
+| `real-bls` | 100 | 17 | 25 | 425 | 46 | pass |
+| `between` | 100 | 90 | 100 | 9000 | 377 | pass |
+| `mainnet` | 100 | 84 | 5 | 420 | 266 | pass |
+| `pure` | 100 | 4 | 10 to 100 | 310 | 4 | pass |
+| `lists` | 100 | 1 | 100 | 100 | 4 | pass |
+| `confirmation` | 30 | 8 | 30 | 240 | 334 | pass |
+| `optimistic` | 100 | 5 | 100 | 500 | 19 | pass |
+| `findings` | 100 | 3 | 300 or 1,000 at most | 62 | 17 | fails by design (findings 4, 5 and 6) |
+
+In all 333 properties and 23395 cases, 0 failed, and the 3 properties of `findings` failed, as they must, after 6, 34 and 22 cases.
+A property of `findings` runs 300 cases or more, whatever the count, and that of the typed requests 1,000 or more: about one of its lists in eighty passes a limit.
+No property left the driver, and the three of `findings` are new: the other names are those of the tables below.
+`compute_subnets_for_sync_committee` now draws an epoch, a slot in it and a validator, where it drew a validator alone (finding 4).
 
 ### Group `epoch`
 
@@ -657,8 +695,8 @@ Reference: `process_inclusion_list`, `get_inclusion_list_transactions`, `get_inc
 
 ### Group `confirmation`
 
-EthLib: `FastConfirmation.lean`.
-Reference: consensus-specs with the three changes of finding 1.
+EthLib: `FastConfirmation.lean`, with an optimistic store in which every payload is valid.
+Reference: consensus-specs; in the run of this table, at v1.7.0-beta.4, with the three changes of finding 1.
 
 | Property | Cases | Shares of the labels | Result |
 | --- | --- | --- | --- |
@@ -696,20 +734,25 @@ In all 381 properties and 182464 cases, 0 failed.
 
 None of class BUG.
 
-### 1. The fast confirmation rule differs from the pinned consensus-specs in three stated ways (DOC, known)
+### 1. The fast confirmation rule differed from consensus-specs in three stated ways, up to v1.7.0-beta.4 (DOC, closed)
 
-`EthLib/Consensus/ForkChoice/FastConfirmation.lean` weighs the committees of a range of slots exactly, where `estimate_committee_weight_between_slots` of consensus-specs takes an average per slot and adjusts it.
-Its `computeSafetyThreshold` fails when the discount for empty slots exceeds the weight of the committees since the parent, where `compute_safety_threshold` answers zero.
+`EthLib/Consensus/ForkChoice/FastConfirmation.lean` weighs the committees of a range of slots exactly, where `estimate_committee_weight_between_slots` of consensus-specs took an average per slot and adjusted it.
+Its `computeSafetyThreshold` fails when the discount for empty slots exceeds the weight of the committees since the parent, where `compute_safety_threshold` answered zero.
 From Gloas its `computeEmptySlotSupportDiscount` also counts the votes for the pending node of the parent.
 The CHANGELOG of EthLib states all three, with the issues 1828, 1832 and 1368, and the module docstring states the first.
-So a comparison with the functions of consensus-specs as they are fails by design, and it is not a finding.
-The oracle gives consensus-specs the same three changes, written from the CHANGELOG and the docstrings (`patch` in `oracle/protocols_forkchoice.py`), and every other function of the rule is that of consensus-specs.
-With that, the two sides agree on every step.
-What this does not test: whether the three changes are right, since the reference has them from the same text.
+Up to v1.7.0-beta.4 the oracle gave consensus-specs the same three changes, written from the CHANGELOG and the docstrings.
+The release v1.7.0-beta.5 has all three: `compute_committee_weight_between_slots` sums the members of the committees, `compute_safety_threshold` asserts that the discount is at most that weight, and the discount of Gloas reads the pending node of the parent too.
+So the oracle no longer changes the rule: the reference is consensus-specs as it is, and the two sides agree on every step.
+
+One difference of the two sides remains in the scenario, not in the rule.
+The text of `is_one_confirmed` says that it must return false for a block whose status is not valid under optimistic sync, and the function of consensus-specs reads no status.
+`Store.isOneConfirmed` takes an `OptimisticStore` and reads it, as the CHANGELOG states.
+The scenario gives it a store in which every payload is valid (`allVerified` in `Property/Protocols/Confirmation.lean`), which is the case that the function of consensus-specs computes.
+So the rule on a block whose payload waits for its verdict is not compared.
 
 ### 2. `computeShuffledIndex` refuses a count above `2^40` (DOC)
 
-`EthLib/Consensus/Shuffle.lean:157` refuses `count > 2^40`, the limit of the validator registry.
+`EthLib/Consensus/Shuffle.lean:160` refuses `count > 2^40`, the limit of the validator registry.
 `compute_shuffled_index` of consensus-specs has no bound of its own.
 No state can hold more validators, so no call of the protocol differs.
 The property requires the refusal above `2^40` and the position of consensus-specs at and below it.
@@ -718,6 +761,82 @@ The property requires the refusal above `2^40` and the position of consensus-spe
 
 The pinned `eth_consensus_specs` carries `is_optimistic_candidate_block` and `is_execution_block` in its Bellatrix module only.
 The oracle writes the three lines of the guide for the later forks.
+
+### 4. `computeSubnetsForSyncCommittee` refuses a slot whose committee the state does not hold (OPEN: documented and deliberate)
+
+Definition: `EthLib/Consensus/HonestValidator.lean:309`.
+
+`compute_subnets_for_sync_committee` of v1.7.0-beta.5 takes the slot of the message, and reads the current committee when the slot after it is in the period of the state and the next committee otherwise.
+EthLib takes the slot too, and fails when its period is neither that of the state nor the one after.
+The CHANGELOG of EthLib states it, and names consensus-specs#5870, which reports that the function of consensus-specs takes the next committee for any other period.
+
+Shrunk counterexample at the minimal preset, altair, on a state of 8 validators, whose words are left out here:
+
+```text
+slot=512 bits=0 fin=c-1 pj=c-1 cj=c-0 wd=0,0 sync=0 drsi=0 lookahead ptc | 0,0,0
+```
+
+The argument is epoch 0, its first slot and validator 0, and the state is in epoch 64, eight sync committee periods later.
+EthLib answers `a duty error of code 6`, and the pinned function `[0,1,2,3]`, the subnets of validator 0 in the next committee of the state.
+
+The property of the groups `duties` and `between` draws an epoch near the state or far from it and a slot in it, with one draw in three at the last slot of the epoch.
+It requires the refusal outside the two periods and the subnets of consensus-specs inside them: its reference refuses where EthLib does (`subnets` in `oracle/protocols_duties.py`).
+The property of the group `findings` draws the same and compares with the pinned function as it is.
+
+To see it again:
+
+```bash
+PROTOCOLS_GROUP=findings HEDGEHOG_ONLY=compute_subnets_for_sync_committee lake exe protocols-property
+```
+
+### 5. `getValidatorsCustodyRequirement` skips an index outside the registry (OPEN: documented and deliberate)
+
+`get_validators_custody_requirement` of the pinned release reads `state.validators[index]` for each index, and fails on one outside the registry.
+EthLib skips such an index, as consensus-specs#5918 asks; that change is in consensus-specs after the pinned release, and the CHANGELOG of EthLib states it.
+
+Shrunk counterexample at the minimal preset, fulu, on a state without validators:
+
+```text
+slot=512 forkepoch=0 bits=0 fin=c-1 pj=c-1 cj=c-0 eth1=0,0 votes=0 wd=0,0 hist=0 drsi=18446744073709551615 churn=0,0,c+5,0,c+5 sync=0 gloas=0,0 | 0
+```
+
+The argument is the index 0, which the empty registry does not hold.
+EthLib answers 8, and the pinned function fails with `IndexError`.
+
+In the groups `duties` and `between` the oracle leaves out the indices outside the registry before it calls the function, and the property requires the value of consensus-specs on the others.
+The property of the group `findings` gives the pinned function every index.
+
+To see it again:
+
+```bash
+PROTOCOLS_GROUP=findings HEDGEHOG_ONLY=get_validators_custody_requirement lake exe protocols-property
+```
+
+### 6. From Gloas a list past its limit is refused when it is read (OPEN: documented and deliberate)
+
+In v1.7.0-beta.5 a progressive list of Gloas has no limit: `process_operations` asserts the count of six lists of a block, and `apply_parent_execution_payload` that of four lists of requests.
+In upstream master of 2026-12-11 such a list keeps its limit in its type, and decoding refuses a longer one (pull request #5856, for issue #5829); the counts of the operations, of the parent payload and of gossip are removed.
+It follows consensus-specs#5642, which is in consensus-specs after the pinned release.
+The first run at v1.7.0-beta.5 met it two ways.
+
+A list of typed requests past a limit is refused by EthLib and read by `get_execution_requests` of the pinned release, which leaves the count to `apply_parent_execution_payload`.
+Shrunk counterexample at the minimal preset, gloas: one entry of type `02` with four consolidation requests of zero bytes, where `MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD` is 2.
+EthLib answers an error, and the pinned function the requests of root `9a7ea3ec34c9a08c3e83a30cf157fcd8a71b172142105f5dec4a03922ce8ed1c`.
+In the group `pure` the oracle applies the four limits of the requests when it reads such a list at Gloas and Heze, so both sides refuse.
+The property of the group `findings` compares with the pinned function as it is.
+Its entries repeat one byte, and a run may shrink to another list past a limit, such as 17 withdrawal requests against the 16 of the minimal preset.
+
+To see it again:
+
+```bash
+PROTOCOLS_GROUP=findings HEDGEHOG_ONLY="typed requests" lake exe protocols-property
+```
+
+A block of Gloas with 2 attester slashings at the minimal preset, whose limit is 1, was not read: `Ssz.Err.overLimit 1 2`.
+The driver now takes that error from Gloas as a refusal of the call, which the reference must refuse too, by its count or otherwise; before Gloas it is still a failure of the harness.
+Here the two sides refuse the same blocks, so no property of a block is in the group `findings`: a block with a list past its limit that the pinned release accepts would fail its property, and no run met one.
+
+The preset names `MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE`, `MAX_ATTESTER_SLASHING_SIZE`, `MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE` and `MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_HEZE` left EthLib's preset with the same pull request, and so the presets of the driver.
 
 ## Harness mistakes
 
@@ -731,6 +850,9 @@ The oracle writes the three lines of the guide for the later forks.
 - HARNESS: the anchor of a store must be a block at the start of an epoch, or the head of the store has no checkpoint block.
 - HARNESS: the modules of consensus-specs cache the shuffled permutation by count and seed, not by the number of rounds; the oracle calls the function before its cache.
 - HARNESS: `get_ptc` refuses a slot before the epoch of Gloas in the configuration, which both named configurations leave in the far future; the configuration now draws the fork epochs.
+- HARNESS, at v1.7.0-beta.5: the test helpers of consensus-specs, which the fork choice oracle imports, give every module an engine that checks the block hash of a payload.
+  `process_block` at Bellatrix then refused a payload that the engine of the driver takes; the oracle now gives every module its own engine back.
+- HARNESS: the property of finding 6 first drew random data, and a failing list of some thousand bytes shrank for over 16 minutes; its entries now repeat one byte.
 
 ## The harness was checked with mutants
 
@@ -760,11 +882,13 @@ A run with it must fail, which says that the property reads that constant.
 - The fork choice at another preset than minimal, and with real BLS: the store machine of the earlier round is fixed to the minimal preset, and the machines here run on top of it.
 - The Gloas store in depth: no block of the fork choice machine carries payload attestations, builder bids or requests, so `notifyPtcMessages` and the majorities of the payload committee are reached only by single votes.
   The state transition of such blocks is covered in `blocks-gloas`, `whole-blocks` and `duties`.
-- Optimistic sync from Gloas: the guide has no text there and EthLib reads it by a choice of its own; `isOptimisticNode` with `hasNoViableBranch` is not run, since the scenario has no votes.
-- The fast confirmation rule: the three changes of finding 1 are not tested against an independent source.
+- Optimistic sync from Gloas: `specs/gloas/optimistic-sync.md` is new in v1.7.0-beta.5, and keeps the optimistic payloads by block hash and reads a node of the fork choice.
+  The scenario builds neither and stops at Fulu, so EthLib's reading of that text is not compared; `isOptimisticNode` with `hasNoViableBranch` is not run, since the scenario has no votes.
+- The fast confirmation rule: no block of the scenario has a payload that waits for its verdict (finding 1).
   The confirmation machine ran 60 sequences of up to 30 steps at each fork before Gloas, not 1,000: a step may stand for 30 blocks with their votes, and a sequence takes the reference some tens of seconds.
   At Gloas the reference is slower still: the run there is of 14 sequences, and the confirmed block moved in one of them.
   A run of 60 sequences at Gloas and one of 300 at every fork were started and did not end in time.
+  At v1.7.0-beta.5 the machine ran 30 sequences at each of the eight forks: the confirmed block moved in 9 of the 30 at Gloas, and the observed justified checkpoint moved in no sequence of any fork.
 - Heze: the committee, its assignment and the store of lists are compared; `on_inclusion_list` with the view freeze, the gossip rule of inclusion lists, the satisfaction check of a payload and `getSignedInclusionList` are not.
 - The honest validator: `get_eth1_vote`, `compute_on_chain_aggregate`, `process_sync_committee_contributions`, the construction of attestations and aggregates of `HonestAggregation.lean`, every signing helper of `HonestValidator.lean` (they need secret keys in EthLib), `HonestBuilder.lean`.
 - Light client: `create_light_client_update` is compared with its finality and optimistic updates and one upgrade; the upgrade of a bootstrap and of a store, an update whose finalized block is of an earlier fork, and a header of an earlier fork inside a later store are not.

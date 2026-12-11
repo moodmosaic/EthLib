@@ -116,18 +116,24 @@ def timeAnywhere (oracle : Oracle) : Property IO := propertyM do
 
 /-- One entry of a list of typed requests: a type byte, then the bytes of that many requests.
 
-Any bytes of a whole number of requests decode, since a request has no variable part. -/
-def genRequestEntry : Gen ByteArray := do
+Any bytes of a whole number of requests decode, since a request has no variable part.
+
+With `repeated` the data is one byte many times, so a failing entry shrinks in a few steps. -/
+def genRequestEntry (repeated : Bool := false) : Gen ByteArray := do
   let type ← Gen.frequency [(10, Gen.nat (.constant 0 4)), (1, Gen.element [5, 6, 255])]
   let size := [192, 76, 116, 184, 68].getD type 40
   let count ← Gen.frequency [(1, pure 0), (6, Gen.nat (.linear 1 3)), (1, Gen.element [4, 6, 17])]
   let nudge ← Gen.frequency [(9, pure 0), (1, Gen.element [1, size - 1])]
-  let data ← Gen.bytes (.singleton (count * size + nudge))
+  let length := count * size + nudge
+  let data ← if repeated then
+      (fun byte => ByteArray.mk (Array.replicate length byte)) <$>
+        Gen.integral (.constant (0 : UInt8) 255)
+    else Gen.bytes (.singleton length)
   pure (⟨#[UInt8.ofNat type]⟩ ++ data)
 
 /-- The entries of a list of typed requests: mostly in the order of their types, each once. -/
-def genRequestList : Gen (List ByteArray) := do
-  let entries ← Gen.list (.linear 0 5) genRequestEntry
+def genRequestList (repeated : Bool := false) : Gen (List ByteArray) := do
+  let entries ← Gen.list (.linear 0 5) (genRequestEntry repeated)
   let sorted := (entries.toArray.qsort fun a b => a[0]! < b[0]!).toList
   let once := sorted.eraseDupsBy fun a b => a[0]! == b[0]!
   Gen.frequency [(5, pure once), (1, pure sorted), (1, pure entries),
@@ -135,12 +141,20 @@ def genRequestList : Gen (List ByteArray) := do
 
 /-- The requests that a list of typed requests decodes to are those of consensus-specs.
 
-A list out of order, with a type twice, an unknown type or an entry without data is refused. -/
-def requestsDecode (oracle : Oracle) : Property IO := propertyM do
+A list out of order, with a type twice, an unknown type or an entry without data is refused.
+
+From Gloas EthLib also refuses a list of requests past its limit, as the reference does here.
+
+With `pinned` the reference is the pinned function as it is, which has no such limit.
+
+So the property with it must fail: finding 6 of `findings/protocols.md`.
+
+Its entries repeat one byte: thousands of random bytes shrank for a quarter of an hour. -/
+def requestsDecode (oracle : Oracle) (pinned : Bool := false) : Property IO := propertyM do
   let presetKey ← forAllWith id (Gen.element ["minimal", oddLimits, "mainnet"])
   let (forkName, fork) ← forAllWith (·.1) (Gen.element [("electra", Fork.pectra),
     ("fulu", .fusaka), ("gloas", .glamsterdam), ("heze", .hegota)])
-  let entries ← forAllWith (fun es => " ".intercalate (es.map hex)) genRequestList
+  let entries ← forAllWith (fun es => " ".intercalate (es.map hex)) (genRequestList pinned)
   pure do
     let preset := (World.ofKeys presetKey "-").preset
     let got := match getExecutionRequests (preset := preset) (fork := fork) entries with
@@ -151,7 +165,8 @@ def requestsDecode (oracle : Oracle) : Property IO := propertyM do
         | .error _ => "unhashable"
     classify "refused" (got == "error")
     classify "some requests" (got != "error" && !entries.isEmpty)
-    got === (← oracle.ask (["pp_requests", forkName, presetKey] ++ entries.map hex))
+    let command := if pinned then "pp_requests_pinned" else "pp_requests"
+    got === (← oracle.ask ([command, forkName, presetKey] ++ entries.map hex))
 
 /-- The properties of the helpers that need no state. -/
 def pureProperties (oracle : Oracle) (cases : Nat) : List (String × Property IO) := [
