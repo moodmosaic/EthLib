@@ -40,18 +40,18 @@ def sameRuleForks : List (Fork × String) := [
 /-- The forks that the released reference answers for: its own 20, and the four beside them. -/
 def releaseForks : List (Fork × String) := eelsForks ++ sameRuleForks
 
-/-- The forks that only the branch `forks/amsterdam` of execution-specs has.
+/-- The forks that no release of execution-specs has, each with its name there.
 
-Hegotá has no rule of its own yet, so it stands beside Amsterdam. -/
+Hegotá is Bogota there, which has no rule of its own yet. -/
 def lateForks : List (Fork × String) := [
   (.bpo3, "bpo3"), (.bpo4, "bpo4"), (.bpo5, "bpo5"), (.glamsterdam, "amsterdam"),
-  (.hegota, "amsterdam")]
+  (.hegota, "bogota")]
 
-/-- The reference processes: the release, and the later branch where it is installed. -/
+/-- The reference processes: the release, and the later revision where it is installed. -/
 structure Oracles where
   /-- execution-specs as released, with every fork from Frontier to BPO2. -/
   main : Oracle
-  /-- The branch `forks/amsterdam`, or none where it is not installed. -/
+  /-- The revision that has the later forks, or none where it is not installed. -/
   late : Option Oracle
 
 /-- The forks that the references answer for: every fork of EthLib where both are there. -/
