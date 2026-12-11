@@ -136,8 +136,9 @@ def pairing_check(words):
 
 
 def expand_message_xmd(msg, dst, length):
-    """RFC 9380 section 5.3.1, with the long tag of section 5.3.3."""
-    if length > 65535 or (length + 31) // 32 > 255:
+    """RFC 9380 section 5.3.1, with the long tag of section 5.3.3 and no empty tag."""
+    # Section 3.1, requirement 2: a tag has nonzero length.
+    if len(dst) == 0 or length > 65535 or (length + 31) // 32 > 255:
         return None
     if len(dst) > 255:
         dst = hashlib.sha256(b"H2C-OVERSIZE-DST-" + dst).digest()
@@ -148,7 +149,7 @@ def expand_message_xmd(msg, dst, length):
         mixed = bytes(a ^ b for a, b in zip(b0, blocks[-1], strict=True))
         blocks.append(hashlib.sha256(mixed + bytes([i]) + dst_prime).digest())
     out = b"".join(blocks)[:length]
-    if len(dst) <= 255 and 0 < len(dst):
+    if len(dst) <= 255:
         assert out == h2c.expand_message_xmd(msg, dst, length, hashlib.sha256)
     return out
 

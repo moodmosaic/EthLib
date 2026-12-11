@@ -353,7 +353,7 @@ def group (oracle : Oracle) : Property IO := propertyM do
     render (pk + pm) === (← oracle.ask ["add", "k1", render pk, render pm])
     render (Point.mulAdd (fn l) pk (fn k) pm) === (← oracle.ask
       ["muladd", "k1", toString l, render pk, toString k, render pm])
-    render (Point.mulBits 256 wide pm) === (← oracle.ask ["mul", "k1", toString wide, render pm])
+    render (Point.mulNat wide pm) === (← oracle.ask ["mul", "k1", toString wide, render pm])
     render (Point.ofJacobian (Point.toJacobian pk)) === render pk
     ensure (pk.isOnCurve && (pk + pm).isOnCurve) "a point left the curve"
     ensure ((pk + (-pk)) == .infinity) "P + (-P) is not O"
@@ -607,7 +607,7 @@ def decode (oracle : Oracle) : Property IO := propertyM do
     (1, pure (beBytes 32 x ++ beBytes 31 y)), (1, pure (beBytes 32 x ++ beBytes 33 y))])
   pure do
     let bytes := ByteArray.mk #[tag] ++ body
-    let got := match decodeUncompressed bytes.toList with
+    let got := match Point.decodeUncompressed bytes with
       | some q => render q
       | none => "error"
     classify "decoded" (got != "error")
@@ -644,11 +644,9 @@ def group (oracle : Oracle) : Property IO := propertyM do
     render (pk + pm) === (← oracle.ask ["add", "r1", render pk, render pm])
     render (Point.mulAdd (fn l) pk (fn k) pm) === (← oracle.ask
       ["muladd", "r1", toString l, render pk, toString k, render pm])
-    render (Point.mulBits 256 wide pm) === (← oracle.ask ["mul", "r1", toString wide, render pm])
+    render (Point.mulNat wide pm) === (← oracle.ask ["mul", "r1", toString wide, render pm])
     ensure (pk.isOnCurve && (pk + pm).isOnCurve) "a point left the curve"
-    match decodeUncompressed (match pk with
-      | .affine x y => encodeUncompressed x y
-      | .infinity => []) with
+    match Point.decodeUncompressed pk.encodeUncompressed with
     | some q => q === pk
     | none => pk === .infinity
 

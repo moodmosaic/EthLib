@@ -183,7 +183,7 @@ structure Register where
 def register (oracle : Oracle) (key : Nat) (s : Signers) : TestT IO Signers := do
   let some sk := secret key | failWith "no key"
   let pk := skToPk sk
-  hexVec pk === (← oracle.ask ["sktopk", toString key])
+  hexVec pk.bytes === (← oracle.ask ["sktopk", toString key])
   match popProve sk with
   | .ok proof => ensure (popVerify pk proof) "an honest proof of possession is refused"
   | .error _ => failWith "no proof of possession"
@@ -230,7 +230,7 @@ instance : Command Sign Signers Oracle IO where
     let key := s.keys[index]!
     let sig := sigOf key c.msg
     hex sig === (← oracle.ask ["blssign", toString key, hex c.msg])
-    ensure (verify (vec 48 (pkOf key)) c.msg (vec 96 sig)) "an honest signature is refused"
+    ensure (verify ⟨vec 48 (pkOf key)⟩ c.msg (vec 96 sig)) "an honest signature is refused"
     label "a signature is made"
     classify "a message is signed a second time" (s.made.any fun (_, msg, _) => msg == c.msg)
     pure { s with made := s.made.push (index, c.msg, sig) }
@@ -268,7 +268,7 @@ instance : Command Tamper Signers Oracle IO where
       | 1 => (pk, flipBit (msg ++ beBytes 1 0) c.place, sig)
       | 2 => (pk, msg, flipBit sig c.place)
       | _ => (other, msg, sig)
-    let got := verify (vec 48 pk) msg (vec 96 sig)
+    let got := verify ⟨vec 48 pk⟩ msg (vec 96 sig)
     bit got === (← oracle.ask ["blsverify", hex pk, hex msg, hex sig])
     ensure (!got || (c.field % 4 == 3 && s.keys.size == 1)) "a changed signature is accepted"
     label (match c.field % 4 with
@@ -307,21 +307,21 @@ instance : Command AggregateSame Signers Oracle IO where
     let pks := keys.map pkOf
     let sig := aggregateOf keys (keys.map fun _ => c.msg)
     let words := [listWord (pks.map hex), hex c.msg, hex sig]
-    let got := fastAggregateVerify (pks.map (vec 48)).toArray c.msg (vec 96 sig)
+    let got := fastAggregateVerify (pks.map fun pk => ⟨vec 48 pk⟩).toArray c.msg (vec 96 sig)
     classify "one message: the aggregate of one key verifies" (got && keys.length == 1)
     classify "one message: the aggregate of several keys verifies" (got && keys.length > 1)
     classify "one message: the keys sum to infinity, refused" (!got)
     bit got === (← oracle.ask ("fastaggverify" :: words))
-    bit (ethFastAggregateVerify (pks.map (vec 48)).toArray c.msg (vec 96 sig)) ===
+    bit (ethFastAggregateVerify (pks.map fun pk => ⟨vec 48 pk⟩).toArray c.msg (vec 96 sig)) ===
       (← oracle.ask ("ethfastaggverify" :: words))
     -- The model: the keys are known, so their sum mod `r` says whether the key is infinity.
     got === (keys.foldl (· + ·) 0 % r != 0)
-    let fewer := (pks.dropLast.map (vec 48)).toArray
+    let fewer : Array Bls.BLSPubkey := (pks.dropLast.map fun pk => ⟨vec 48 pk⟩).toArray
     if !fewer.isEmpty then
       ensure (!fastAggregateVerify fewer c.msg
           (vec 96 sig)) "an aggregate verifies without a signer"
-    let sum := match ethAggregatePubkeys (pks.map (vec 48)).toArray with
-      | .ok pk => hexVec pk
+    let sum := match ethAggregatePubkeys (pks.map fun pk => ⟨vec 48 pk⟩).toArray with
+      | .ok pk => hexVec pk.bytes
       | .error _ => "error"
     sum === (← oracle.ask ["ethaggpk", listWord (pks.map hex)])
     pure s
@@ -341,7 +341,7 @@ instance : Command AggregateMade Signers Oracle IO where
       | .ok sig => ByteArray.mk sig.toArray
       | .error _ => ByteArray.empty
     hex sig === (← oracle.ask ["aggregate", listWord (made.map fun (_, _, sig) => hex sig)])
-    let got := aggregateVerify (pks.map (vec 48)).toArray msgs.toArray (vec 96 sig)
+    let got := aggregateVerify (pks.map fun pk => ⟨vec 48 pk⟩).toArray msgs.toArray (vec 96 sig)
     bit got === (← oracle.ask ["aggverify", listWord (pks.map hex), listWord (msgs.map hex),
       hex sig])
     ensure got "an honest aggregate is refused"
@@ -413,9 +413,12 @@ instance : Command AddBlob Store Env IO where
   check _ _ s := s.blobs.size < 3
   apply env c s := do
     let blob := c.spec.blob
-    let .ok commitment := blobToKzgCommitment env.setup blob | failWith "no commitment"
-    let .ok proof := computeBlobKzgProof env.setup blob commitment | failWith "no proof"
-    let .ok (cells, proofs) := computeCellsAndKzgProofs env.setup blob | failWith "no cells"
+    let .ok made := blobToKzgCommitment env.setup blob | failWith "no commitment"
+    let commitment := made.bytes
+    let .ok made := computeBlobKzgProof env.setup blob commitment | failWith "no proof"
+    let proof := made.bytes
+    let .ok (cells, made) := computeCellsAndKzgProofs env.setup blob | failWith "no cells"
+    let proofs := made.map (·.bytes)
     hexVec commitment === (← env.oracle.ask ["kzgcommit", blobHex c.spec])
     hexVec proof === (← env.oracle.ask ["kzgblobproof", blobHex c.spec, hexVec commitment])
     s!"{digest cells} {digest proofs}" === (← env.oracle.ask ["kzgcells", blobHex c.spec])
@@ -518,7 +521,8 @@ instance : Command LoseAndRecover Store Env IO where
     match recoverCellsAndKzgProofs env.setup c.kept.toArray cells.toArray with
     | .ok (all, proofs) =>
       ensure (c.kept.length ≥ 64) "recovery from fewer than half of the cells"
-      ensure (all == stored.cells && proofs == stored.proofs) "recovery gives other cells"
+      ensure (all == stored.cells && proofs.map (·.bytes) == stored.proofs)
+        "recovery gives other cells"
       classify "recovered from exactly 64 cells" (c.kept.length == 64)
       classify "recovered from more than 64 cells" (c.kept.length > 64)
     | .error _ =>
@@ -543,7 +547,8 @@ instance : Command OpenPoint Store Env IO where
   apply env c s := do
     let stored := s.blobs[c.pick % s.blobs.size]!
     let z := vec32 (c.z % KzgTest.r)
-    let .ok (proof, y) := computeKzgProof env.setup stored.spec.blob z | failWith "no proof"
+    let .ok (made, y) := computeKzgProof env.setup stored.spec.blob z | failWith "no proof"
+    let proof := made.bytes
     s!"{hexVec proof} {hexVec y}" === (← env.oracle.ask ["kzgproof", blobHex stored.spec,
       hexVec z])
     verdict (verifyKzgProof env.setup stored.commitment z y proof) === "1"
