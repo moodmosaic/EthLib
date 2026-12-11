@@ -40,7 +40,7 @@ def forksBefore (limit : Fork) : List (String × Fork) :=
 
 /-- The signature that the test takes as valid: the hash of the keys and the message. -/
 def fakeSignature (pubkeys : Array Cryptography.Bls.BLSPubkey) (message : ByteArray) : ByteArray :=
-  let keys := pubkeys.foldl (fun acc key => acc ++ ⟨key.toArray⟩) ByteArray.empty
+  let keys := pubkeys.foldl (fun acc key => acc ++ ⟨key.bytes.toArray⟩) ByteArray.empty
   Cryptography.Hash.sha256 (keys ++ message) ++ ⟨Array.replicate 64 0⟩
 
 /-- Signature checks that need no pairing and still depend on every key and on the message. -/
