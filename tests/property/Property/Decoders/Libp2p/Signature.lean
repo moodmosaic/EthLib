@@ -35,10 +35,10 @@ def encode (oracle : Oracle) : Property IO := propertyM do
   let r ← forAll genScalar
   let s ← forAll genScalar
   pure do
-    let der := Libp2p.encodeSignature r s
+    let der := Serialization.Der.encodeEcdsaSignature r s
     hex der === (← oracle.ask ["sig_der", toString r, toString s])
     -- The reader takes it back, unless a scalar is zero.
-    Libp2p.decodeScalars der === (if 0 < r ∧ 0 < s then some (r, s) else none)
+    Serialization.Der.decodeEcdsaScalars der === (if 0 < r ∧ 0 < s then some (r, s) else none)
     classify "a scalar is zero" (r = 0 ∨ s = 0)
     cover 9 "r takes 33 bytes" (2 ^ 255 ≤ r)
     cover 19 "r takes fewer than 32 bytes" (r < 2 ^ 247)
@@ -65,7 +65,7 @@ def integer (bytes : List UInt8) : List UInt8 := [0x02, UInt8.ofNat bytes.length
 
 /-- The bytes of a scalar as DER writes them, from X.690 section 8.3. -/
 def magnitude (n : Nat) : List UInt8 :=
-  let bytes := (Base.natToBytes 33 n).dropWhile (· == 0)
+  let bytes := (Base.ByteOrder.toBE 33 n).toList.dropWhile (· == 0)
   match bytes with
   | [] => [0]
   | b :: _ => if b ≥ 128 then 0 :: bytes else bytes
@@ -107,7 +107,7 @@ def decode (oracle : Oracle) : Property IO := propertyM do
     let der := change.apply r s
     let reference ← oracle.ask ["sig_scalars", hex der]
     annotate s!"the signature: {hex der}"
-    match Libp2p.decodeScalars der with
+    match Serialization.Der.decodeEcdsaScalars der with
     | some (r, s) => s!"{r} {s}" === reference
     | none => ensure (refused reference) s!"EthLib refuses, the reference reads {reference}"
     let changed := match change with
@@ -141,7 +141,7 @@ def verify (oracle : Oracle) : Property IO := propertyM do
     let [otherSpki, _] := words (← oracle.ask ["p256_sign", hex other, hex message])
       | failWith "the oracle gave no second key"
     let some signature := unhex? signatureWord | failWith "the signature is not hexadecimal"
-    let some (r, s) := Libp2p.decodeScalars signature
+    let some (r, s) := Serialization.Der.decodeEcdsaScalars signature
       | failWith "EthLib does not read a signature of the reference"
     let (spki, message, signature) := match tamper with
       | .nothing => (spkiWord, message, signature)

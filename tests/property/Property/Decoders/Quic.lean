@@ -67,6 +67,8 @@ def maxVar : Nat := 2 ^ 62 - 1
 
 `pkts` holds the packets that may carry it, in the letters of RFC 9000, Table 3.
 
+RETIRE_CONNECTION_ID has `1` and not the `01` of the table, by its verified erratum 7365.
+
 `text` is the frame as the oracle writes one, or `error:encoding` for a frame that breaks a rule.
 
 A greedy frame is a STREAM frame without a length, which takes the rest of the payload. -/
@@ -216,7 +218,7 @@ def genValid : Gen Made :=
     do genStreams false (← Gen.bool), genSimple "DATA_BLOCKED" "01" "data_blocked" 0x14 1,
     genSimple "STREAM_DATA_BLOCKED" "01" "stream_data_blocked" 0x15 2,
     do genStreams true (← Gen.bool), genNewConnectionId,
-    genSimple "RETIRE_CONNECTION_ID" "01" "retire_connection_id" 0x19 1, genPath false,
+    genSimple "RETIRE_CONNECTION_ID" "1" "retire_connection_id" 0x19 1, genPath false,
     genPath true, genClose true, genClose false, bare "HANDSHAKE_DONE" "1" "handshake_done" 0x1e]
 
 /-- The names of the frame types, for the coverage of a property. -/

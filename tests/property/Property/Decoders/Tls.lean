@@ -15,6 +15,10 @@ A handshake message is built here field by field, with the text that a reader mu
 
 EthLib reads the bytes, and so does a reader written from RFC 8446 in the oracle.
 
+RFC 9846 obsoletes RFC 8446 and corrects two bounds of its syntax, which both readers take.
+
+The extensions of a ClientHello have 7 bytes at least, and those of a CertificateRequest any.
+
 The key schedule is compared with HMAC and the HKDF of `cryptography`.
 
 The whole handshake runs against aioquic's TLS context, as dialer and as listener.
@@ -79,12 +83,17 @@ def genCode : Gen Nat :=
 def genSession : Gen (List UInt8) :=
   Gen.frequency [(2, pure []), (1, genByteList (.singleton 32)), (2, genByteList (.linear 0 32))]
 
-/-- A ClientHello, RFC 8446 section 4.1.2. -/
+/-- A ClientHello, RFC 8446 section 4.1.2.
+
+Its extensions have 7 bytes at least: RFC 9846 section 4.2.2 corrects the 8 of RFC 8446.
+
+A lone `supported_versions` extension with one version has those 7 bytes. -/
 def genClientHello : Gen Made := do
   let random ← genByteList (.singleton 32)
   let session ← genSession
   let suites ← Gen.list (.linear 1 4) genCode
-  let (extensions, shown) := block (← genExtensions 8)
+  let (extensions, shown) := block (← Gen.frequency [(5, genExtensions 7),
+    (1, pure [(43, [2, 3, 4])])])
   pure { name := "ClientHello",
          text := s!"ch:{x random}:{x session}:{bracket (suites.map toString)}:{shown}",
          bytes := envelope 1 ([3, 3] ++ random ++ vec 1 session ++
@@ -109,10 +118,12 @@ def genEncryptedExtensions : Gen Made := do
 def genContext : Gen (List UInt8) :=
   Gen.frequency [(3, pure []), (2, genByteList (.linear 1 5)), (1, genByteList (.singleton 255))]
 
-/-- A CertificateRequest, RFC 8446 section 4.3.2. -/
+/-- A CertificateRequest, RFC 8446 section 4.3.2.
+
+It may have no extension: RFC 9846 section 4.4.2 corrects the 2 bytes at least of RFC 8446. -/
 def genCertificateRequest : Gen Made := do
   let context ← genContext
-  let (extensions, shown) := block (← genExtensions 2)
+  let (extensions, shown) := block (← Gen.frequency [(5, genExtensions 0), (1, pure [])])
   pure { name := "CertificateRequest", text := s!"cr:{x context}:{shown}",
          bytes := envelope 13 (vec 1 context ++ extensions) }
 
@@ -162,6 +173,8 @@ def genBroken (hashLength : Nat) : Gen Made := do
   let long ← Gen.frequency [(2, genByteList (.singleton 33)), (1, genByteList (.constant 34 40))]
   let version ← Gen.element [[3, 4], [3, 2], [3, 1], [0, 0], [0xff, 0xff]]
   let short := (block [(0, [])]).1
+  -- One byte below the 7 that the extensions of a ClientHello have at least.
+  let six := (block [(43, [3, 4])]).1
   let twice ← Gen.element [0, 43, 51, 65535]
   let repeated := (block [(twice, [1]), (10, [0, 0, 0]), (twice, [])]).1
   Gen.element [
@@ -176,9 +189,9 @@ def genBroken (hashLength : Nat) : Gen Made := do
     broken "another compression" (hello [3, 3] [] [0x13, 1] [0] extensions),
     broken "another compression" (server [3, 3] [] [1] extensions),
     broken "an extension block below its least length" (hello [3, 3] [] [0x13, 1] [1, 0] short),
+    broken "an extension block below its least length" (hello [3, 3] [] [0x13, 1] [1, 0] six),
     broken "an extension block below its least length" (hello [3, 3] [] [0x13, 1] [1, 0] [0, 0]),
     broken "an extension block below its least length" (server [3, 3] [] [0] short),
-    broken "an extension block below its least length" (envelope 13 [0, 0, 0]),
     broken "an extension type twice" (hello [3, 3] [] [0x13, 1] [1, 0] repeated),
     broken "an extension type twice" (server [3, 3] [] [0] repeated),
     broken "an extension type twice" (envelope 8 repeated),
@@ -258,6 +271,10 @@ def messageDecode (oracle : Oracle) (long : Bool) : Property IO := propertyM do
     coverLong long 1 "an envelope that is not complete" (reference == "error:truncated")
     if shape == "broken" then label made.name
     classify "a hash of 48 bytes" (hashLength == 48)
+    classify "a ClientHello with 7 bytes of extensions"
+      (shape == "valid" && made.text.endsWith ":[43=x020304]")
+    classify "a CertificateRequest with no extension"
+      (shape == "valid" && made.name == "CertificateRequest" && made.text.endsWith ":[]")
     classify "a hash of another length than 32 and 48" (hashLength != 32 && hashLength != 48)
     got === reference
     if shape == "valid" then reference === s!"{made.text} {hex (packed rest)}"
@@ -396,7 +413,7 @@ def payloadDecode (oracle : Oracle) (long : Bool) : Property IO := propertyM do
 
 /-- A secret as text. -/
 def secretsOf (s : KeySchedule) : List String :=
-  [hexv s.early, hexv s.handshake, hexv s.master, hexv s.clientHandshake, hexv s.serverHandshake,
+  [hexv s.early, hexv s.handshake, hexv s.main, hexv s.clientHandshake, hexv s.serverHandshake,
     hexv s.clientApplication, hexv s.serverApplication]
 
 /-- The seven secrets of RFC 8446 section 7.1 and the Finished value are the reference's.
@@ -414,7 +431,7 @@ def scheduleSecrets (oracle : Oracle) : Property IO := propertyM do
     | .ok schedule =>
       let want ← oracle.ask ["tls_schedule", hex shared, hex hello, hex server]
       " ".intercalate (secretsOf schedule) === want
-      match EthLib.Networking.Quic.Tls.finished schedule.serverHandshake server with
+      match EthLib.Networking.Quic.Tls.finishedVerifyData schedule.serverHandshake server with
       | .error _ => failWith "EthLib gives no Finished value"
       | .ok value =>
         hexv value === (← oracle.ask ["tls_finished", hexv schedule.serverHandshake, hex server])
