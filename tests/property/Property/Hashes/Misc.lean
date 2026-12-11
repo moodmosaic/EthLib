@@ -39,7 +39,7 @@ def rfc6979Seed (oracle : Oracle) : Property IO := propertyM do
   let q ← forAll genOrder
   let x ← forAll (genNearOrder q)
   let hash ← forAll (Gen.choice [genBytesOf 32, beBytes 32 <$> genNearOrder q])
-  let h := Base.bytesToNat hash.toList
+  let h := Base.ByteOrder.ofBE hash.toList
   classify "order: of secp256k1" (q == orders.headD 0)
   classify "order: of P-256" (q == orders.getD 1 0)
   classify "order: another number of 256 bits" (!orders.contains q)
@@ -151,7 +151,7 @@ def keystore (oracle : Oracle) : Property IO := propertyM do
   classify "password: the one that sealed" (tried == password)
   classify "password: holds a control code" (password.toList.any Keystore.isControl)
   classify "password: holds a character that NFKD changes"
-    (Base.Unicode.nfkd password != password)
+    (Unicode.nfkd password != password)
   classify "password: holds the first or the last of a range of control codes"
     (password.toList.any fun c => [0x1f, 0x7f, 0x9f].contains c.toNat)
   classify "password: holds a character next to a range of control codes"
@@ -496,15 +496,15 @@ def merkleMultiproof : Property IO := pureIO do
   helpers === modelHelpers h opened
   let values := opened.map (modelNode tree)
   let helperValues := helpers.map (modelNode tree)
-  Id.run (Merkle.verify symbolic h opened values helperValues) === some root
+  Id.run (Merkle.multiproofRoot symbolic h opened values helperValues) === some root
   let k ← forAll (Gen.nat (.constant 0 (opened.length - 1)))
-  Id.run (Merkle.verify symbolic h opened (values.set k "!") helperValues) /== some root
+  Id.run (Merkle.multiproofRoot symbolic h opened (values.set k "!") helperValues) /== some root
   -- One helper too few does not determine the root.
   if !helpers.isEmpty then
-    Id.run (Merkle.verify symbolic h opened values helperValues.dropLast) === none
+    Id.run (Merkle.multiproofRoot symbolic h opened values helperValues.dropLast) === none
   -- One helper value changed rebuilds another root.
   if !helpers.isEmpty then
     let i ← forAll (Gen.nat (.constant 0 (helpers.length - 1)))
-    Id.run (Merkle.verify symbolic h opened values (helperValues.set i "!")) /== some root
+    Id.run (Merkle.multiproofRoot symbolic h opened values (helperValues.set i "!")) /== some root
 
 end HashesProperty

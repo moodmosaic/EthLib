@@ -45,11 +45,13 @@ def paddings : Property IO := pureIO do
   classify "size: its bit length passes 2^64, reduced" (8 * size ≥ 2 ^ 64)
   labelMdPadding size
   let bits := 8 * size % 2 ^ 64
-  (Sha256.lengthBytes size).toList === Base.natToBytes 8 bits
-  (Ripemd160.lengthBytes size).toList === (Base.natToBytes 8 bits).reverse
-  let zeros := Sha256.paddingZeros size
+  (Sha256.lengthBytes size).toList === (Base.ByteOrder.toBE 8 bits).toList
+  (Ripemd160.lengthBytes size).toList === (Base.ByteOrder.toBE 8 bits).toList.reverse
+  -- SHA-256 and RIPEMD-160 pad to blocks of 64 bytes with a length of 8, SHA-512 to 128 with 16.
+  let zeros := Padding.paddingZeros 64 8 size
   ensure ((size + 1 + zeros + 8) % 64 == 0 && zeros < 64) "SHA-256 pads to no block, or too far"
-  Ripemd160.paddingZeros size === zeros
+  let zeros := Padding.paddingZeros 128 16 size
+  ensure ((size + 1 + zeros + 16) % 128 == 0 && zeros < 128) "SHA-512 pads to no block, or too far"
   classify "rate: of Keccak-256 or Keccak-512" (rate == 136 || rate == 72)
   labelSpongePadding rate size
   let padding := (Keccak.padding rate size).toList
@@ -130,7 +132,7 @@ def longOutputs (oracle : Oracle) : Property IO := propertyM do
   classify "blocks: the index passes two bytes" ((length + 31) / 32 > 65535)
   classify "output: the last block is cut" (length % 32 != 0)
   pure do
-    tailOf (Pbkdf2.pbkdf2 secret salt 1 length)
+    tailOf (Pbkdf2.pbkdf2Sha256 secret salt 1 length)
       === (← oracle.ask ["pbkdf2_tail", hex secret, hex salt, toString length])
     tailOf (ConcatKdf.concatKdf secret salt length)
       === (← oracle.ask ["concatkdf_tail", hex secret, hex salt, toString length])
@@ -157,9 +159,9 @@ Each property here states what EthLib does not do, so it fails by design.
 
 None is a deviation from a source: each shows a behaviour that a caller must know. -/
 
-/-- FAILS BY DESIGN: `Merkle.verify` binds every opened value that it is given.
+/-- FAILS BY DESIGN: `Merkle.multiproofRoot` binds every opened value that it is given.
 
-It binds them only under the preconditions of `verify_binding`.
+It binds them only under the preconditions of `multiproofRoot_binding`.
 
 A value opened below another opened node, at a repeated position or outside the tree is not read.
 
@@ -181,7 +183,7 @@ def multiproofBinds : Property IO := pureIO do
     | _ => ([leaf], [modelNode tree leaf])
   let helperValues := (Merkle.helpers h opened).map (modelNode tree) ++
     (if kind == "a helper value too many" then ["bogus"] else [])
-  Id.run (Merkle.verify symbolic h opened values helperValues) /== some root
+  Id.run (Merkle.multiproofRoot symbolic h opened values helperValues) /== some root
 
 /-- FAILS BY DESIGN: the keystore reader takes a number by its value.
 
@@ -190,7 +192,7 @@ It takes it by its JSON text: `4e0` is read as the version 4 and `4.0` is refuse
 Both are the integer 4. -/
 def keystoreNumberByValue : Property IO := pureIO do
   let read (text : String) : Option Nat :=
-    (Lean.Json.parse text).toOption.bind fun json => (Keystore.number "version" json).toOption
+    (Lean.Json.parse text).toOption.bind fun json => (Keystore.readNat "version" json).toOption
   read "4" === some 4
   read "4e0" === some 4
   read "4.0" === some 4
