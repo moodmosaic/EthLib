@@ -210,7 +210,9 @@ def secrets (oracle : Oracle) : Property IO := propertyM do
   let data ← forAllWith hex (genBytes (.linear 0 40))
   pure do
     let .ok auth := Rlpx.makeAuth a.keys (publicOf b.static) a.sealing | failWith "makeAuth"
-    let .ok (ack, secretsB) := Rlpx.respond b.keys b.sealing auth | failWith "respond"
+    let .ok (ack, initiator, secretsB) := Rlpx.respond b.keys b.sealing auth | failWith "respond"
+    -- The recipient learns the static key of the initiator from `auth`.
+    ensure (initiator == publicOf a.static) "the recipient reads another key of the initiator"
     let .ok secretsA := Rlpx.finish a.keys auth ack | failWith "finish"
     let want ← oracle.ask ["rlpx_secrets", secretHex a.static, secretHex a.ephemeral, hexv a.nonce,
       secretHex b.static, secretHex b.ephemeral, hexv b.nonce, hex auth, hex ack]

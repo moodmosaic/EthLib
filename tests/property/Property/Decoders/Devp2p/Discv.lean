@@ -96,7 +96,7 @@ def whoareyouReads (oracle : Oracle) (long : Bool := true) : Property IO := prop
       | _ => "error"
     let got := match Discv5.readWhoareyou dest packet with
       | .ok c => s!"{hexv c.nonce} {hexv c.idNonce}" ++
-          s!"{hex ⟨(Base.natToBytes 8 c.enrSeq.toNat).toArray⟩} {hex c.challengeData}"
+          s!"{hex ⟨(Base.ByteOrder.toBE 8 c.enrSeq.toNat).toArray⟩} {hex c.challengeData}"
       | .error _ => "error"
     got === want
     let valid := flag == 1 && authdata.size == 24 && message.isEmpty && change.isNone
