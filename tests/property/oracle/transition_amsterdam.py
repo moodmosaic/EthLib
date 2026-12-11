@@ -1,4 +1,4 @@
-"""References for a transaction and a block at Glamsterdam: the branch `forks/amsterdam` of EELS."""
+"""References for a transaction and a block at Glamsterdam: the branch of EELS with that fork."""
 
 # No release has this fork, so the branch is installed apart from the released package.
 # `requirements-evm.txt` names its revision, and `ETHLIB_AMSTERDAM_SPECS` another directory.
