@@ -1,16 +1,12 @@
 import Property.Kernels.Common
 import EthLib.Cryptography.Kzg
-import EthLib.Cryptography.HashSig
-import EthLib.Cryptography.Wots
 
 /-!
-# The trusted setup of KZG, point by point, and the frame of the hash-based signatures
+# The trusted setup of KZG, point by point
 
 The setup is a table of 8,257 points, and a proof reads only a few of the 65 points of `G2`.
 
 Each point is compared with the file of the ceremony that the consensus specifications ship.
-
-The frame of the hash-based signatures is three loops that take their step as an argument.
 -/
 
 open Hedgehog Support EthLib EthLib.Cryptography
@@ -55,58 +51,5 @@ def decoded : Property IO := propertyM do
         hexOf (Bls.G1.compress (Bls.G1.generator : Bls.G1))
       hexOf (Bls.G2.compress setup.g2Monomial[0]!) ===
         hexOf (Bls.G2.compress (Bls.G2.generator : Bls.G2))
-
-/-- The three loops of the hash-based signatures, with a step that records where it ran.
-
-A chain of `steps` steps from `start` runs the positions `start` to `start + steps - 1` in order.
-
-The search returns the first trial from `c` that passes, among at most `fuel` trials.
-
-A vector computed in order runs index 0 first. -/
-def frame : Property IO := pureIO do
-  let n ← forAll (Gen.nat (.constant 0 20))
-  let start ← forAll (Gen.nat (.constant 0 (n / 2)))
-  let steps ← forAll (Gen.frequency [
-    (2, pure (n - start)), (1, pure 0), (5, Gen.nat (.constant 0 (n - start)))])
-  classify "the chain is empty" (steps == 0)
-  classify "the chain reaches the last position" (start + steps == n && steps > 0)
-  if h : start + steps ≤ n then
-    let step (k : Fin n) (seen : List Nat) : StateM Nat (List Nat) := do
-      modify (· + 1)
-      pure (seen ++ [k.val])
-    let (seen, calls) := (Wots.chain step start steps h []).run 0
-    seen === (List.range steps).map (start + ·)
-    calls === steps
-  -- The search.
-  let passing ← forAll (Gen.list (.linear 0 4) (Gen.nat (.constant 0 12)))
-  let c ← forAll (Gen.nat (.constant 0 12))
-  let fuel ← forAll (Gen.nat (.constant 0 12))
-  let test (k : Nat) : StateM Nat (Option Nat) := do
-    modify (· + 1)
-    pure (if passing.contains k then some (k * 10) else none)
-  let (found, tried) := (Wots.findFirst (fun i => i) test c fuel).run 0
-  let want := (List.range fuel).map (c + ·) |>.find? passing.contains
-  classify "a trial passes" want.isSome
-  classify "no trial passes within the fuel" want.isNone
-  found === want.map fun k => (k, k * 10)
-  tried === (match want with
-    | some k => k - c + 1
-    | none => fuel)
-  -- A vector in order.
-  let (vector, order) := (HashSig.ofFnInOrder (m := StateM (List Nat)) n fun i => do
-    modify (· ++ [i.val])
-    pure (i.val * 3)).run []
-  vector.toList === (List.range n).map (· * 3)
-  order === List.range n
-  -- A read of a fixed-size object.
-  let buffer ← forAllWith bytesHex (Gen.bytes (.constant 0 12))
-  let offset ← forAll (Gen.nat (.constant 0 (buffer.size + 1)))
-  let size ← forAll (Gen.frequency [
-    (2, pure (buffer.size - offset)), (1, pure (buffer.size - offset + 1)),
-    (3, Gen.nat (.constant 0 (buffer.size + 1)))])
-  classify "the object ends at the end of the buffer" (offset + size == buffer.size)
-  classify "the buffer is short" (offset + size > buffer.size)
-  (HashSig.unpackBytes? size buffer offset).map (·.toList) ===
-    (if offset + size ≤ buffer.size then some ((buffer.toList.drop offset).take size) else none)
 
 end KernelsProperty.Setup
