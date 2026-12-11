@@ -7,7 +7,7 @@ A call runs the message of a request on the state after a block, and commits not
 
 The view here is one to three blocks at one fork, and the block of the call has a state.
 
-The request is the JSON text of a call object, and goes through `ChainView.call`.
+The request is the JSON text of a call object, and goes through `ChainView.dispatchMethod`.
 
 The reference is `oracle/rpc_call.py`: the choices that `Call.lean` writes down, and EELS.
 -/
@@ -294,10 +294,16 @@ def genCallCase (keys : Array Address) (fork : Fork) : Gen CallCase := do
   let gasLimit ← Gen.element [30000000, 30000000, 100000, 2 ^ 25]
   let excess ← Gen.element [0, 5000000, 50000000]
   let randao ← Gen.element [0x11, 0x00]
-  let headers := (List.range count).map fun i =>
-    ({ number := number + i, time := 1700000000 + 12 * i, gasLimit, gasUsed := 0, baseFee
-       excessBlobGas := excess, blobGasUsed := 0
-       difficulty := if fork < .paris then 131072 + i else 0, randao } : HeaderSpec)
+  -- Each header names the hash of the one before, since BLOCKHASH of a call reads those names.
+  --
+  -- The first names a block that the node does not hold.
+  let before ← Gen.element [Vector.replicate 32 0, Vector.replicate 32 0x77]
+  let headers := ((List.range count).foldl (init := ([], before)) fun (made, parentHash) i =>
+    let header : HeaderSpec :=
+      { number := number + i, time := 1700000000 + 12 * i, gasLimit, gasUsed := 0, baseFee
+        excessBlobGas := excess, blobGasUsed := 0
+        difficulty := if fork < .paris then 131072 + i else 0, randao, parentHash }
+    (made ++ [header], ((header.toHeader fork).hash).toOption.getD parentHash)).1
   let index ← Gen.frequency [(3, pure (count - 1)), (1, Gen.nat (.constant 0 (count - 1)))]
   let request ← genRequest fork keys baseFee gasLimit
   -- A loop burns all its gas, which takes the reference a second per million.
@@ -389,7 +395,7 @@ def ethCall (oracle : Oracle) (keys : Array Address) : Property IO := propertyM 
   pure do
     let view ← orFail c.view
     let params ← orFail c.params
-    let got := view.call "eth_call" params
+    let got := view.dispatchMethod "eth_call" params
     let want ← oracle.ask (["call"] ++ c.words)
     annotate s!"the reference: {want}"
     if want.startsWith "crash" then failWith "the reference failed"
@@ -438,7 +444,7 @@ def estimateGas (oracle : Oracle) (keys : Array Address) : Property IO := proper
   pure do
     let view ← orFail c.view
     let params ← orFail c.params
-    let got := view.call "eth_estimateGas" params
+    let got := view.dispatchMethod "eth_estimateGas" params
     let mine := match got with
       | .ok (.str text) => (text.drop 2).toString.toList.foldl
           (fun acc ch => 16 * acc + (hexDigit? ch).getD 0) 0
@@ -485,11 +491,12 @@ def estimateGas (oracle : Oracle) (keys : Array Address) : Property IO := proper
 
 /-! ## The state getters -/
 
-/-- A storage key as the text of JSON: few digits, all 64, and texts that are no key. -/
+/-- A storage key as the text of JSON: few digits, 63 or 64, and texts that are no key. -/
 def genKeyText : Gen String :=
   Gen.frequency [
     (6, Gen.element ["\"0x0\"", "\"0x00\"", "\"0x1\"", "\"0x01\"", "\"0x5\"", "\"0x\"", "\"0x7\""]),
-    (2, pure s!"\"0x{hexVec (word32 1)}\""),
+    (2, Gen.element [s!"\"0x{hexVec (word32 1)}\"",
+      s!"\"0x{String.ofList ((hexVec (word32 1)).toList.drop 1)}\""]),
     (1, pure s!"\"0x{hexVec (word32 (2 ^ 255))}\""),
     (1, Gen.element ["\"0x0A\"", s!"\"0x0{hexVec (word32 1)}\"", "\"1\"", "5", "null"])]
 
@@ -521,7 +528,11 @@ def genStateRequest (keys : Array Address) : Gen (String × String) := do
 
 The balance, the nonce, the code and a storage word are those of the account, or of no account.
 
-A proof is the nodes on the path of the hashed address or key, and its key is a quantity.
+A proof is the nodes on the path of the hashed address or key.
+
+Its key is the requested one: 32 bytes for a key of 63 or 64 digits, else a quantity.
+
+An address with no account has zero hashes in its proof, and each of its slots has no node.
 
 The state is that of the one block of the node, and another block is an error. -/
 def stateGetters (oracle : Oracle) (keys : Array Address) : Property IO := propertyM do
@@ -540,7 +551,7 @@ def stateGetters (oracle : Oracle) (keys : Array Address) : Property IO := prope
   pure do
     let view ← orFail c.view
     let json ← orFail (Json.parse params)
-    let got := view.call method (json.getArr?.toOption.getD #[]).toList
+    let got := view.dispatchMethod method (json.getArr?.toOption.getD #[]).toList
     let want ← oracle.ask ["state", joined ";" (accounts.map (·.show)), method, params]
     let ended ← sameAnswer got want
     cover 40 "a state method answers" (ended = "ok")
@@ -571,7 +582,7 @@ def precompileLacksGas (oracle : Oracle) : Property IO := propertyM do
     annotate s!"the reference: {want}"
     -- The reference names the lack of gas first.
     ensure ((codesOf want).head? = some "801") "the reference does not run out of gas"
-    match view.call "eth_call" params with
+    match view.dispatchMethod "eth_call" params with
     | .error e => e.code === 801
     | .ok _ => failWith "EthLib answers the call"
 

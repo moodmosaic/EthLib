@@ -38,7 +38,7 @@ inductive Shape where
   | group (ss : List Shape)
   /-- `{P, B_32}`: the first block of a request of headers. -/
   | start
-  /-- The bitmap of an announcement: 16 bytes or none. -/
+  /-- The bitmap of an announcement: 16 bytes, also when it announces no blob transaction. -/
   | cells
 
 /-- A number as its digits in base 256, which `Nat.toDigits` does not give above base 36. -/
@@ -73,7 +73,7 @@ partial def genShape : Shape → Gen Item
   | .group ss => Item.list <$> (ss.mapM genShape)
   | .start => Gen.frequency [(1, Item.bytes <$> genBytesN 32),
       (1, numberItem <$> Gen.element [0, 1, 1000, 2 ^ 64 - 1])]
-  | .cells => Gen.frequency [(1, pure (.bytes .empty)), (1, Item.bytes <$> genBytesN 16)]
+  | .cells => Item.bytes <$> genBytesN 16
 
 /-- A tree that is of a shape but for one place, where it holds what the shape forbids.
 
@@ -105,7 +105,7 @@ partial def genOffShape : Shape → Gen Item
   | .start => Gen.frequency [(1, Item.bytes <$> genBytesN 33), (1, Item.bytes <$> genBytesN 31),
       (2, pure (numberItem (2 ^ 64))), (1, pure (.list [])), (1, pure (.bytes (bytesOf [0, 1])))]
   | .cells => Gen.frequency [(1, Item.bytes <$> genBytesN 15), (1, Item.bytes <$> genBytesN 17),
-      (1, pure (.list []))]
+      (1, pure (.list [])), (1, pure (.bytes .empty))]
 
 /-- A scalar, a request ID and a hash. -/
 def P : Shape := .scalar 0
@@ -149,7 +149,8 @@ def snapShape (version id : Nat) : Option Shape :=
   let entry := Shape.group [h, .bytes]
   match id with
   | 0x00 => some (.group [i, h, h, h, P])
-  | 0x01 => some (.group [i, .list entry, .list .bytes])
+  -- The body of an account is an item: clients nest the slim account in the entry as a list.
+  | 0x01 => some (.group [i, .list (.group [h, .item]), .list .bytes])
   | 0x02 => some (.group [i, h, .list h, .bytes, .bytes, P])
   | 0x03 => some (.group [i, .list (.list entry), .list .bytes])
   | 0x04 => some (.group [i, .list h, P])
@@ -160,14 +161,16 @@ def snapShape (version id : Nat) : Option Shape :=
   | 0x09 => if version = 2 then some (.group [i, .list .item]) else none
   | _ => none
 
-/-- An announcement of transactions: as many types and sizes as hashes, or one more or less. -/
+/-- An announcement of transactions: as many types and sizes as hashes, or one more or less.
+
+On eth/72 it ends with its bitmap, or with an empty string, which is no bitmap. -/
 def genAnnouncement (version : Nat) : Gen Item := do
   let count ← Gen.nat (.linear 0 4)
   let off ← Gen.frequency [(6, pure (0, 0)), (1, Gen.element [(1, 0), (0, 1)])]
   let types ← genBytes (.singleton (count + off.1))
   let sizes ← Gen.list (.singleton (count + off.2)) (genShape P)
   let hashes ← Gen.list (.singleton count) (genShape hashShape)
-  let cells ← genShape .cells
+  let cells ← Gen.frequency [(3, genShape .cells), (1, pure (.bytes .empty))]
   pure (.list ([.bytes types, .list sizes, .list hashes] ++ if version ≥ 72 then [cells] else []))
 
 /-- The same tree with one place changed: another kind of item, or a field more or less. -/
@@ -202,6 +205,15 @@ def showItem (item : Item) : String :=
   | .ok bytes => "i" ++ (if bytes.isEmpty then "" else hex bytes)
   | .error _ => "i?"
 
+/-- An item with the bytes of its encoding, as a message that was read keeps it. -/
+def encoded (item : Item) : Encoded := ⟨item, (encode item).toOption.getD .empty⟩
+
+/-- An item that a message keeps with the bytes it was read from, as `showItem` writes it.
+
+Bytes that are not the encoding of the item are written as `i!`, which no reference answers. -/
+def showEncoded (e : Encoded) : String :=
+  if encode e.item == .ok e.bytes then showItem e.item else "i!"
+
 /-- A list in brackets. -/
 def showList {α : Type} (f : α → String) (l : List α) : String :=
   "[" ++ ",".intercalate (l.map f) ++ "]"
@@ -223,26 +235,23 @@ def showEth : Message → String
       showVec r.latestHash]
   | .newBlockHashes blocks =>
     showList (fun (a : BlockAnnouncement) => showGroup [showVec a.hash, toString a.number]) blocks
-  | .transactions txs => showList showItem txs
+  | .transactions txs => showList showEncoded txs
   | .getBlockHeaders i r =>
     let start := match r.start with
       | .number n => toString n.toNat
       | .hash h => showVec h
     showGroup [toString i.toNat,
       showGroup [start, toString r.limit, toString r.skip, showFlag r.reverse]]
-  | .blockHeaders i hs => showGroup [toString i.toNat, showList showItem hs]
+  | .blockHeaders i hs => showGroup [toString i.toNat, showList showEncoded hs]
   | .getBlockBodies i hs => showGroup [toString i.toNat, showList showVec hs]
   | .blockBodies i bs => showGroup [toString i.toNat, showList showItem bs]
   | .newBlock b td => showGroup [showItem b, toString td]
   | .newPooledTransactionHashes (.eth68 t s h) =>
     showGroup [showBytes t, showList toString s, showList showVec h]
   | .newPooledTransactionHashes (.eth72 t s h c) =>
-    showGroup [showBytes t, showList toString s, showList showVec h,
-      match c with
-      | some mask => showVec mask
-      | none => "_"]
+    showGroup [showBytes t, showList toString s, showList showVec h, showVec c]
   | .getPooledTransactions i hs => showGroup [toString i.toNat, showList showVec hs]
-  | .pooledTransactions i txs => showGroup [toString i.toNat, showList showItem txs]
+  | .pooledTransactions i txs => showGroup [toString i.toNat, showList showEncoded txs]
   | .getReceipts i k hs =>
     showGroup ([toString i.toNat] ++ (k.map toString).toList ++ [showList showVec hs])
   | .receipts i b ls =>
@@ -250,32 +259,35 @@ def showEth : Message → String
   | .blockRangeUpdate r =>
     showGroup [toString r.earliest, toString r.latest, showVec r.latestHash]
   | .getBlockAccessLists i hs => showGroup [toString i.toNat, showList showVec hs]
-  | .blockAccessLists i ls => showGroup [toString i.toNat, showList showItem ls]
+  | .blockAccessLists i ls => showGroup [toString i.toNat, showList showEncoded ls]
   | .getCells i hs m => showGroup [toString i.toNat, showList showVec hs, showVec m]
   | .cells i hs gs m =>
     showGroup [toString i.toNat, showList showVec hs, showList (showList showBytes) gs, showVec m]
 
-/-- An entry of a range as the text of the oracle. -/
-def showEntry (e : RangeEntry) : String := showGroup [showVec e.hash, showBytes e.data]
+/-- An account of a range as the text of the oracle: its body is an item. -/
+def showAccount (e : RangeEntry Item) : String := showGroup [showVec e.hash, showItem e.data]
+
+/-- A slot of a range as the text of the oracle: its data is a byte string. -/
+def showSlot (e : RangeEntry ByteArray) : String := showGroup [showVec e.hash, showBytes e.data]
 
 /-- A message of snap as the text of the oracle. -/
 def showSnap : SnapMessage → String
   | .getAccountRange i r s l b =>
     showGroup [toString i.toNat, showVec r, showVec s, showVec l, toString b]
   | .accountRange i accounts proof =>
-    showGroup [toString i.toNat, showList showEntry accounts, showList showBytes proof]
+    showGroup [toString i.toNat, showList showAccount accounts, showList showBytes proof]
   | .getStorageRanges i r accounts s l b =>
     showGroup [toString i.toNat, showVec r, showList showVec accounts, showBytes s, showBytes l,
       toString b]
   | .storageRanges i slots proof =>
-    showGroup [toString i.toNat, showList (showList showEntry) slots, showList showBytes proof]
+    showGroup [toString i.toNat, showList (showList showSlot) slots, showList showBytes proof]
   | .getByteCodes i hs b => showGroup [toString i.toNat, showList showVec hs, toString b]
   | .byteCodes i codes => showGroup [toString i.toNat, showList showBytes codes]
   | .getTrieNodes i r paths b =>
     showGroup [toString i.toNat, showVec r, showList (showList showBytes) paths, toString b]
   | .trieNodes i nodes => showGroup [toString i.toNat, showList showBytes nodes]
   | .getBlockAccessLists i hs b => showGroup [toString i.toNat, showList showVec hs, toString b]
-  | .blockAccessLists i lists => showGroup [toString i.toNat, showList showItem lists]
+  | .blockAccessLists i lists => showGroup [toString i.toNat, showList showEncoded lists]
 
 /-! ## The properties -/
 
@@ -382,15 +394,14 @@ def fakeChain (first count salt : Nat) : List Item :=
     | 0 => acc.reverse
     | left + 1 =>
       let header := fakeHeader parent number salt
-      go (number + 1) left ((headerHash header).toOption.getD parent) (header :: acc)
+      go (number + 1) left (headerHash (encoded header)) (header :: acc)
   go first count (Vector.replicate 32 0x77) []
 
 /-- The headers that a peer with a chain answers a request with, as the request describes them. -/
 def serve (chain : List Item) (first : Nat) (r : HeaderRequest) : List Item :=
   let start : Option Nat := match r.start with
     | .number n => if first ≤ n.toNat ∧ n.toNat < first + chain.length then some n.toNat else none
-    | .hash h => (chain.findIdx? fun header => (headerHash header).toOption = some h).map
-        (first + ·)
+    | .hash h => (chain.findIdx? fun header => headerHash (encoded header) = h).map (first + ·)
   match start with
   | none => []
   | some start =>
@@ -418,7 +429,7 @@ def headersAnswer (oracle : Oracle) : Property IO := propertyM do
   let skip ← forAll (Gen.frequency [(3, pure 0), (2, Gen.nat (.constant 1 3))])
   let reverse ← forAll Gen.bool
   let start : BlockId := if byHash then
-      .hash (((chain[at_]?).bind fun h => (headerHash h).toOption).getD (Vector.replicate 32 0x99))
+      .hash (((chain[at_]?).map fun h => headerHash (encoded h)).getD (Vector.replicate 32 0x99))
     else .number (first + at_).toUInt64
   let request : HeaderRequest := ⟨start, limit, skip, reverse⟩
   let answer := serve chain first request
@@ -444,7 +455,7 @@ def headersAnswer (oracle : Oracle) : Property IO := propertyM do
     let want ← oracle.ask ["headers",
       s!"{startText},{limit},{skip},{if reverse then 1 else 0}", joined "," texts]
     annotate s!"the reference: {want}"
-    let got := checkHeaders request changed
+    let got := checkHeaders request (changed.map encoded)
     annotate s!"EthLib: {reprStr got}"
     (if got.isOk then "ok" else "no") === want
     cover 30 "the headers answer the request" got.isOk
@@ -478,11 +489,11 @@ def pooledAnswer (oracle : Oracle) : Property IO := propertyM do
     (3, Gen.subsequence pool), (1, Gen.shuffle pool),
     (1, (fun extra => pool ++ [extra]) <$> genTx)])
   pure do
-    let hashes ← orFail ((pool.mapM wireHash).mapError reprStr)
+    let hashes := pool.map fun tx => wireHash (encoded tx)
     let texts ← orFail ((sent.mapM fun t => hex <$> encode t).mapError reprStr)
     let want ← oracle.ask ["pooled", joined "," (hashes.map hexVec), joined "," texts]
     annotate s!"the reference: {want}"
-    let got := checkPooled hashes sent
+    let got := checkPooled hashes (sent.map encoded)
     annotate s!"EthLib: {reprStr got}"
     (if got.isOk then "ok" else "no") === want
     cover 30 "the transactions answer the request" got.isOk
