@@ -93,7 +93,7 @@ def pairWord (entry : ByteArray × ByteArray) : String := s!"{hex entry.1}={hex 
 
 /-- The trie after the writes. -/
 def trieOf (secured : Bool) (writes : List (ByteArray × ByteArray)) : Trie :=
-  writes.foldl (fun trie (key, value) => trieSet trie key value) ⟨secured, []⟩
+  ⟨secured, setPairs writes⟩
 
 /-- The value of a key after the writes: the last one written, by a plain search. -/
 def lastWrite (writes : List (ByteArray × ByteArray)) (key : ByteArray) : ByteArray :=
@@ -190,15 +190,17 @@ def labelTrie (trie : Trie) : TestT IO Unit := do
   coverMin 7 "trie: a key of 33 bytes or more" (trie.data.any (32 < ·.1.size))
   coverMin 9 "trie: a value of 250 bytes or more" (trie.data.any (250 ≤ ·.2.size))
 
-/-- The labels of the writes that made a trie: overwrites, and deletes of a key that is set. -/
-def labelWrites (secured : Bool)
-    (writes : List (ByteArray × ByteArray)) : TestT IO Unit := do
-  let step (acc : Trie × Bool × Bool) (write : ByteArray × ByteArray) : Trie × Bool × Bool :=
-    let (trie, overwrote, deleted) := acc
-    let isSet := !(trieGet trie write.1).isEmpty
-    (trieSet trie write.1 write.2, overwrote || (isSet && !write.2.isEmpty),
+/-- The labels of the writes that made a trie: overwrites, and deletes of a key that is set.
+
+A key is set when the last of the earlier writes to it has a value, by a plain search. -/
+def labelWrites (writes : List (ByteArray × ByteArray)) : TestT IO Unit := do
+  let step (acc : List (ByteArray × ByteArray) × Bool × Bool) (write : ByteArray × ByteArray) :
+      List (ByteArray × ByteArray) × Bool × Bool :=
+    let (earlier, overwrote, deleted) := acc
+    let isSet := !(lastWrite earlier write.1).isEmpty
+    (earlier ++ [write], overwrote || (isSet && !write.2.isEmpty),
       deleted || (isSet && write.2.isEmpty))
-  let (_, overwrote, deleted) := writes.foldl step (⟨secured, []⟩, false, false)
+  let (_, overwrote, deleted) := writes.foldl step ([], false, false)
   coverMin 9 "writes: a key written twice" overwrote
   coverMin 4 "writes: a delete of a key that is set" deleted
 
@@ -302,7 +304,7 @@ def trieRoot (oracle : Oracle) : Property IO := propertyM do
     let trie := trieOf secured writes
     coverMin 16 "secured" secured
     labelTrie trie
-    labelWrites secured writes
+    labelWrites writes
     let expected ← oracle.ask (["trieroot", if secured then "1" else "0"] ++ writes.map pairWord)
     orError (hexV <$> root keccak256 trie) === expected
     -- A trie holds no empty value: one that is put in its entries by hand has no root.
@@ -528,15 +530,19 @@ py-trie changes its nodes in place at each write, and EthLib builds the root fro
 
 After each write the two roots are equal, and EthLib holds the entries of the model.
 
-EthLib's root does not depend on the order in which the entries were set. -/
-def trieMachine (oracle : Oracle) : StateMachine TrieModel TrieWrite Trie IO where
+EthLib's root does not depend on the order in which the entries were set.
+
+EthLib's one setter sets a list of writes from no entries, so the machine keeps the writes. -/
+def trieMachine (oracle : Oracle) :
+    StateMachine TrieModel TrieWrite (List (ByteArray × ByteArray)) IO where
   toModel := trieModel
   initSut _ := do
     oracle.stdin.putStrLn "sm_trie\tnew"
     oracle.stdin.flush
     let _ ← oracle.stdout.getLine
-    pure ⟨false, []⟩
-  applySut before _ after w := do
+    pure []
+  applySut earlier _ after w := do
+    let before := trieOf false earlier
     let isSet := !(trieGet before w.key).isEmpty
     label (if w.value.isEmpty then
         (if isSet then "write: a delete of a key that is set" else "write: a delete of no key")
@@ -545,7 +551,8 @@ def trieMachine (oracle : Oracle) : StateMachine TrieModel TrieWrite Trie IO whe
       match collapseOf before w.key with
       | some kind => label s!"a delete turns a branch into {kind}"
       | none => label "a delete leaves its branch, or the trie had none"
-    let trie := trieSet before w.key w.value
+    let writes := earlier ++ [(w.key, w.value)]
+    let trie := trieOf false writes
     let count := after.entries.length
     coverMin 2 "reaches 9 keys or more" (9 ≤ count)
     coverMin 14 "a write to a trie where a key is a prefix of another" (hasPrefixKeys trie)
@@ -554,8 +561,9 @@ def trieMachine (oracle : Oracle) : StateMachine TrieModel TrieWrite Trie IO whe
       (0 < (censusOf trie).inside && 0 < (censusOf trie).hashed)
     let expected ← oracle.ask ["sm_trie", "set", hex w.key, hex w.value]
     orError (hexV <$> root keccak256 trie) === expected
-    pure trie
-  invariants trie s := do
+    pure writes
+  invariants writes s := do
+    let trie := trieOf false writes
     trie.data.length === s.entries.length
     for (key, value) in s.entries do
       hex (trieGet trie key) === hex value
