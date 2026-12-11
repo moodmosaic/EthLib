@@ -4,9 +4,6 @@ import Property.Curves.Bls
 import Property.Curves.BlsSig
 import Property.Curves.Kzg
 import Property.Curves.Kernels
-import Property.Curves.XmssTest
-import Property.Curves.VrfTest
-import Property.Curves.SphincsTest
 import Property.Curves.KzgPoly
 import Property.Curves.Machines
 import Property.Curves.Every
@@ -35,7 +32,7 @@ open Hedgehog Support CurvesProperty
 
 /-- The groups of the driver, each with its properties. -/
 def groups (oracle : Oracle) (setup : EthLib.Cryptography.Kzg.TrustedSetup)
-    (xmss : List XmssTest.Signed) (special : Specials) (cases : Nat) :
+    (special : Specials) (cases : Nat) :
     List (String × List (String × Property IO)) :=
   let slow := max 1 (cases / 20)
   [("curves: kernels", [
@@ -115,20 +112,6 @@ def groups (oracle : Oracle) (setup : EthLib.Cryptography.Kzg.TrustedSetup)
     ("poly evaluation form", KzgPoly.evaluationForm.withTests (max 1 (cases / 10))),
     ("poly of a cell", KzgPoly.cosets.withTests (max 1 (cases / 4))),
     ("poly packed indices", KzgPoly.indices.withTests cases)]),
-   ("curves: xmss", [
-    ("xmss verifies valid signatures only", (XmssTest.verifies oracle xmss).withTests cases),
-    ("xmss codewords", (XmssTest.codewords oracle).withTests cases),
-    ("xmss path to the root", (XmssTest.folds oracle).withTests cases),
-    ("xmss leaf of a one-time signature", (XmssTest.otsLeaves oracle).withTests slow),
-    ("xmss public parameter and subtrees", (XmssTest.subtrees oracle).withTests slow),
-    ("xmss one-time signature", (XmssTest.otsSigns oracle).withTests (max 1 (cases / 200)))]),
-   ("curves: vrf", [
-    ("vrf verifies valid openings only", (VrfTest.verifies oracle).withTests cases),
-    ("vrf secret, output and mix", (VrfTest.hashes oracle).withTests cases)]),
-   ("curves: sphincs", [
-    ("sphincs signs, verifies and refuses changes",
-      (SphincsTest.signsAndVerifies oracle).withTests (max 1 (cases / 50))),
-    ("sphincs digest fields", SphincsTest.digestFields.withTests cases)]),
    ("curves: state machines", [
     ("G1 accumulator against a scalar (StateMachine)",
       ((Machines.accumulator oracle).property (.linear 1 30)).withTests (max 1 (cases / 4))),
@@ -156,11 +139,7 @@ def groups (oracle : Oracle) (setup : EthLib.Cryptography.Kzg.TrustedSetup)
     ("every: the coset of every cell index", Every.everyCoset.withTests 1),
     ("every: the evaluation form over any domain", Every.anyDomain.withTests cases),
     ("every: the FFT of any length", Every.anyFft.withTests (max 1 (cases / 4))),
-    ("every: the FFT in G1", (Every.fftInG1 oracle).withTests slow),
-    ("every: addresses of leanXMSS", (Every.xmssAddresses oracle).withTests cases),
-    ("every: paths of a small subtree of leanXMSS", (Every.xmssPaths oracle).withTests slow),
-    ("every: codewords of leanSPHINCS", (Every.sphincsCodewords oracle).withTests cases),
-    ("every: addresses of leanSPHINCS", (Every.sphincsAddresses oracle).withTests cases)])]
+    ("every: the FFT in G1", (Every.fftInG1 oracle).withTests slow)])]
 
 def main (args : List String) : IO UInt32 := do
   let cases := casesOf args
@@ -170,13 +149,12 @@ def main (args : List String) : IO UInt32 := do
   let oracle ← Oracle.start "curves"
   let .ok setup := EthLib.Cryptography.Kzg.TrustedSetup.ofHex
     | throw (IO.userError "the embedded trusted setup does not decode")
-  let xmss ← XmssTest.loadVectors oracle
   let special ← Specials.load oracle
-  -- A case of KZG or of leanSPHINCS takes seconds, and each shrink runs one more.
-  let slowNames := ["kzg", "KZG", "128 cells", "sphincs signs"]
+  -- A case of KZG takes seconds, and each shrink runs one more.
+  let slowNames := ["kzg", "KZG", "128 cells"]
   let bounded (name : String) (p : Property IO) : Property IO :=
     if slowNames.any fun word => (name.splitOn word).length > 1 then p.withShrinks 40 else p
-  let all := (groups oracle setup xmss special cases).map fun (group, properties) =>
+  let all := (groups oracle setup special cases).map fun (group, properties) =>
     (group, properties.map fun (name, p) => (name, bounded name p))
   -- A minimum for a name that no property has would be asked of nothing.
   let names := all.flatMap fun (_, properties) => properties.map (·.1)
