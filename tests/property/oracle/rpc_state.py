@@ -8,6 +8,7 @@
 #
 # The values are those of `src/eth/state.yaml` of execution-apis and of EIP-1186.
 # An address with no account reads as the empty account, as the fixtures of the source fix.
+# Its proof is another matter: `eth_getProof` gives it zero hashes, and each slot no proof node.
 # The tries are those of the Yellow Paper, built by py-trie.
 # The state trie holds each account under the hash of its address.
 # A storage trie holds each word under the hash of its key.
@@ -87,6 +88,13 @@ def key_of(value):
     return int(value[2:] or "0", 16)
 
 
+def proof_key(value):
+    """The key of an entry of a proof, in the form that `eth_getProof` gives its requested key."""
+    # A key of 63 or 64 hex digits comes back as 32 bytes, and any other as a minimal quantity.
+    key = key_of(value)
+    return key, word(key) if len(value) - 2 >= 63 else hex(key)
+
+
 def block_of(rest):
     """The optional block of a request: the head by a tag or its number 5, else none."""
     if len(rest) > 1:
@@ -134,7 +142,7 @@ def call(state, method, params):
     if method == "eth_getProof":
         if not isinstance(keys, list):
             raise RefusedError("-32602")
-        keys = [key_of(k) for k in keys]
+        keys = [proof_key(k) for k in keys]
     if not block_of(rest):
         # No text gives the code of an unknown block.
         raise RefusedError("*")
@@ -147,20 +155,23 @@ def call(state, method, params):
     if method == "eth_getStorageAt":
         return word(slots.get(keys, 0))
     if method == "eth_getProof":
+        # One entry for each requested key, in the order of the request, also for a key twice.
+        # An account that does not exist: zero hashes, and each slot the value 0 and no node.
+        exists = address in state.accounts
         return {
             "address": "0x" + address.hex(),
             "accountProof": proof_of(state.trie, keccak256(address)),
             "balance": hex(balance),
-            "codeHash": "0x" + keccak256(code).hex(),
+            "codeHash": "0x" + keccak256(code).hex() if exists else word(0),
             "nonce": hex(nonce),
-            "storageHash": "0x" + trie.root_hash.hex(),
+            "storageHash": "0x" + trie.root_hash.hex() if exists else word(0),
             "storageProof": [
                 {
-                    "key": hex(key),
+                    "key": shown,
                     "value": hex(slots.get(key, 0)),
-                    "proof": proof_of(trie, keccak256(key.to_bytes(32, "big"))),
+                    "proof": proof_of(trie, keccak256(key.to_bytes(32, "big"))) if exists else [],
                 }
-                for key in keys
+                for key, shown in keys
             ],
         }
     raise RefusedError("-32601")

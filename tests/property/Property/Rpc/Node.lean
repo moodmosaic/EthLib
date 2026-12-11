@@ -91,7 +91,7 @@ def askNode (ctx : NodeContext) (s : NodeState) (method params : String) :
   let built ← s.chain.build ctx.oracle
   let text := resolve built params
   let json ← orFail (Json.parse text)
-  let got := built.view.call method (json.getArr?.toOption.getD #[]).toList
+  let got := built.view.dispatchMethod method (json.getArr?.toOption.getD #[]).toList
   let want ← ctx.oracle.ask (["rpc"] ++ s.chain.words ++ [method, text])
   pure (← sameAnswer got want, got)
 
@@ -143,7 +143,7 @@ instance : Command AskFees NodeState NodeContext IO where
     let built ← s.chain.build ctx.oracle
     let text := s!"[{", ".intercalate c.percentiles}]"
     let ps ← orFail (Json.parse text)
-    let got := built.view.call "eth_feeHistory"
+    let got := built.view.dispatchMethod "eth_feeHistory"
       [.str ("0x" ++ hexNat c.count), newestJson c.newest, ps]
     let want ← ctx.oracle.ask (["feehistory"] ++ s.chain.fees.words ++
       [toString c.count, c.newest, text])
