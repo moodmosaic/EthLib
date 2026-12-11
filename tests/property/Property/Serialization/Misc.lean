@@ -376,8 +376,8 @@ def rpcRead (oracle : Oracle) : Property IO := propertyM do
     let json := Lean.Json.str text
     let ask (kind : String) := oracle.ask ["rpc", kind, hex text.toUTF8]
     classify "bytes: accepted" (JsonRpc.bytes "x" json).toOption.isSome
-    classify "hash32: accepted" (JsonRpc.fixed "x" 32 json).toOption.isSome
-    classify "bytes8: accepted" (JsonRpc.fixed "x" 8 json).toOption.isSome
+    classify "hash32: accepted" (JsonRpc.fixedBytes "x" 32 json).toOption.isSome
+    classify "bytes8: accepted" (JsonRpc.fixedBytes "x" 8 json).toOption.isSome
     classify "address: accepted" (JsonRpc.address "x" json).toOption.isSome
     classify "address: accepted with an upper-case digit"
       ((JsonRpc.address "x" json).toOption.isSome && text.toLower != text)
@@ -392,8 +392,8 @@ def rpcRead (oracle : Oracle) : Property IO := propertyM do
       ((JsonRpc.bytes "x" json).toOption.isNone && (JsonRpc.uint "x" json).toOption.isNone &&
         (JsonRpc.address "x" json).toOption.isNone)
     readText (JsonRpc.bytes "x" json) hex === (← ask "bytes")
-    readText (JsonRpc.fixed "x" 32 json) (fun v => hex ⟨v.toArray⟩) === (← ask "hash32")
-    readText (JsonRpc.fixed "x" 8 json) (fun v => hex ⟨v.toArray⟩) === (← ask "bytes8")
+    readText (JsonRpc.fixedBytes "x" 32 json) (fun v => hex ⟨v.toArray⟩) === (← ask "hash32")
+    readText (JsonRpc.fixedBytes "x" 8 json) (fun v => hex ⟨v.toArray⟩) === (← ask "bytes8")
     readText (JsonRpc.address "x" json) (fun v => hex ⟨v.toArray⟩) === (← ask "address")
     readText (JsonRpc.uint "x" json) toString === (← ask "uint")
     readText (JsonRpc.uint64 "x" json) (toString ·.toNat) === (← ask "uint64")
@@ -477,8 +477,9 @@ open Ssz in
 partial def documentText : Desc → Value → String
   | _, .bool b => if b then "true" else "false"
   | _, .uint n => quoted (toString n)
-  | _, .bytes data => quoted ("0x" ++ hexOf data)
-  | shape, .bits data => quoted ("0x" ++ hexOf ((serialize shape (.bits data)).toOption.getD #[]))
+  | _, .bytes data => quoted ("0x" ++ hexOf data.data)
+  | shape, .bits data =>
+    quoted ("0x" ++ hexOf ((serialize shape (.bits data)).toOption.getD .empty).data)
   | .container names fields, .seq values | .progressiveContainer _ names fields, .seq values =>
     "{" ++ ",".intercalate ((names.zip (fields.zip values)).map fun (name, field, value) =>
       quoted name ++ ":" ++ documentText field value) ++ "}"
@@ -490,22 +491,22 @@ partial def documentText : Desc → Value → String
         "}"
   | _, _ => "?"
 
-instance : Inhabited (Gen Ssz.Spelling) := ⟨pure .opaque⟩
+instance : Inhabited (Gen Ssz.Spelling) := ⟨pure .unmarked⟩
 
 open Ssz in
 /-- A spelling for a type: marks where they have an effect, and some where they have none. -/
 partial def genSpelling (shape : Desc) : Gen Spelling :=
   let parts (children : List Desc) : Gen Spelling := .plain <$>
       Gen.sequence (children.map genSpelling)
-  let any := Gen.element [Spelling.opaque, .byte, .digits, .text]
+  let any := Gen.element [Spelling.unmarked, .byte, .digits, .text]
   match shape with
-  | .uint 1 => Gen.element [.opaque, .byte, .digits]
+  | .uint 1 => Gen.element [.unmarked, .byte, .digits]
   | .byteList _ => any
   | .vector element _ | .list element _ | .progressiveList element _ =>
     Gen.frequency [(3, parts [element]), (1, any)]
   | .container _ fields | .progressiveContainer _ _ fields => parts fields
   | .compatibleUnion _ options => parts options
-  | _ => Gen.frequency [(5, pure .opaque), (1, any)]
+  | _ => Gen.frequency [(5, pure .unmarked), (1, any)]
 
 /-- The marks of a spelling, wherever they sit. -/
 partial def marksOf : Ssz.Spelling → List String
@@ -518,7 +519,7 @@ partial def marksOf : Ssz.Spelling → List String
 def effectiveMarks (shape : Ssz.Desc) (spelling : Ssz.Spelling) (value : Ssz.Value) :
     List String :=
   let text (s : Ssz.Spelling) := (Ssz.jsonOf shape s value).toOption.map (·.compress)
-  if text spelling == text .opaque then [] else marksOf spelling
+  if text spelling == text .unmarked then [] else marksOf spelling
 
 /-- A value written as a document reads back, under every spelling. -/
 def sszJsonTrip : Property IO := pureIO do
@@ -543,7 +544,7 @@ def sszJsonTrip : Property IO := pureIO do
 /-- Under no spelling mark, the document is the one the mapping describes. -/
 def sszJsonModel : Property IO := pureIO do
   let (shape, value) ← forAllWith typedText genTyped
-  (Ssz.jsonOf shape .opaque value).toOption.map (·.compress) === some (documentText shape value)
+  (Ssz.jsonOf shape .unmarked value).toOption.map (·.compress) === some (documentText shape value)
 
 /-- A text near the digits of a number. -/
 def genDigits (n : Nat) : Gen String :=
@@ -557,7 +558,7 @@ def sszJsonUint : Property IO := pureIO do
   let n ← forAll (Gen.frequency [(2, genNatBits (8 * width)),
     (1, (2 ^ (8 * width) + ·) <$> Gen.nat (.linear 0 3))])
   let text ← forAll (Gen.frequency [(1, pure (toString n)), (2, genDigits n)])
-  let read := (Ssz.valueOf (.uint width) .opaque (.str text)).toOption.map valueText
+  let read := (Ssz.valueOf (.uint width) .unmarked (.str text)).toOption.map valueText
   let valid := text == toString n && n < 2 ^ (8 * width)
   classifyOne "width" ["1", "2", "4", "8", "16", "32"] (toString width)
   classify "digits: read" valid
@@ -566,7 +567,7 @@ def sszJsonUint : Property IO := pureIO do
   classify "a number: out of the width" (n ≥ 2 ^ (8 * width))
   read === (if valid then some (quoted (toString n)) else none)
   -- A bare number reads as its digits do.
-  (Ssz.valueOf (.uint width) .opaque (.num n)).toOption.isSome === decide (n < 2 ^ (8 * width))
+  (Ssz.valueOf (.uint width) .unmarked (.num n)).toOption.isSome === decide (n < 2 ^ (8 * width))
 
 /-! ## Typed containers -/
 
@@ -592,9 +593,9 @@ instance : SszType Record :=
 /-- A progressive container with gaps in its layout, and lists that a fork changes. -/
 structure Sparse where
   a : UInt32
-  b : Ssz.ForkList .glamsterdam .glamsterdam UInt16 4
-  c : Ssz.ForkList .glamsterdam .fusaka UInt8 6
-  d : Ssz.ForkBitlist .glamsterdam .glamsterdam 3
+  b : Ssz.ForkList .glamsterdam .glamsterdam UInt16 4 none
+  c : Ssz.ForkList .glamsterdam .fusaka UInt8 6 none
+  d : Ssz.ForkBitlist .glamsterdam .glamsterdam 3 none
   e : Ssz.ProgressiveBitlist
   f : Pair
 
@@ -619,8 +620,8 @@ open Ssz in
 def typedCodec (oracle : Oracle) (α : Type) [SszType α] : Property IO := propertyM do
   let shape := SszType.desc α
   let value ← forAllWith valueText (genValueOf true shape)
-  let valid := (serialize shape value).toOption.getD #[]
-  let input ← forAllWith hex (genNearEncoding shape ⟨valid⟩)
+  let valid := (serialize shape value).toOption.getD .empty
+  let input ← forAllWith hex (genNearEncoding shape valid)
   pure do
     match SszType.ofValue (α := α) value with
     | .error e => failWith s!"a value of the type was refused: {repr e}"
@@ -630,7 +631,7 @@ def typedCodec (oracle : Oracle) (α : Type) [SszType α] : Property IO := prope
     -- Only the reasons that the parts of the type can give are listed.
     labelOutcome (decodeReasons.filter ((rootReasons shape).contains ·))
       (SszType.decode (α := α) input)
-    classify "the encoding of a value, unchanged" (input.data == valid)
+    classify "the encoding of a value, unchanged" (input == valid)
     let expected ← oracle.ask ["sszdec", typeText shape, hex input]
     match SszType.decode (α := α) input with
     | .ok typed =>
@@ -641,7 +642,7 @@ def typedCodec (oracle : Oracle) (α : Type) [SszType α] : Property IO := prope
       refusal e === faultOf expected
     -- The typed decoder and the untyped one refuse the same input.
     (SszType.decode (α := α) input).toOption.isSome ===
-        (deserialize shape input.data).toOption.isSome
+        (deserialize shape input).toOption.isSome
 
 /-! ## Typed RLP -/
 
