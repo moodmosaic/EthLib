@@ -88,6 +88,9 @@ def showRpc (rpc : Rpc) : String :=
     bracket (c.prune.map prune) ++ bracket (c.idontwant.map (ids ·.messageIds)) ++
     extensions ++ "}" ++ part
 
+/-- The payload cap of the mainnet configuration, `MAX_PAYLOAD_SIZE`, which a caller passes. -/
+def maxPayloadSize : UInt64 := 10485760
+
 /-- A decoded RPC, or `error`. -/
 def showDecoded (result : Except RpcError Rpc) : String :=
   match result with
@@ -496,7 +499,7 @@ def rpcDecodeOf (gen : Gen (Shape × List UInt8)) (oracle : Oracle) : Property I
   pure do
     let (model, package, rest) ← answerWords (← oracle.ask ["rpc", hex (packed bytes)])
     let seen := rest.getD 1 "-"
-    let got := showDecoded (decodeRpc (packed bytes))
+    let got := showDecoded (decodeRpc maxPayloadSize (packed bytes))
     annotate s!"model {model}, package {package}, seen {seen}"
     classify "valid as generated" (shape == .clean)
     cover 10 "changed and still accepted by the reference" (shape != .clean && !refused model)
@@ -563,7 +566,7 @@ def rpcEncode (oracle : Oracle) : Property IO := propertyM do
     model === showRpc rpc
     package === showRpc rpc
     rest.headD "-" === hex bytes
-    showDecoded (decodeRpc bytes) === showRpc rpc
+    showDecoded (decodeRpc maxPayloadSize bytes) === showRpc rpc
 
 /-- The flags of a subscription count only when it subscribes, as the partial messages text says.
 
@@ -590,6 +593,51 @@ def extensionsOrder : Property IO := pureIO do
   cover 20 "in a later RPC" (places.any (· > 0))
   checkExtensionsOrder rpcs === (places.isEmpty || places == [0])
 
+/-! ## The largest RPC -/
+
+/-- How many bytes an RPC of one message has, when the data of the message has `n` bytes. -/
+def bulkSize (n : Nat) : Nat :=
+  -- The message: `data = 2` behind its length, then `topic = 4` with one letter.
+  let message := 1 + (varintBytes n 0).length + n + 3
+  -- The RPC: `publish = 2` behind its length.
+  1 + (varintBytes message 0).length + message
+
+/-- An RPC of one message whose data is `n` zero bytes, written from the schema. -/
+def bulkRpc (n : Nat) : ByteArray :=
+  let message := packed (0x12 :: varintBytes n 0) ++ ⟨Array.replicate n 0⟩ ++
+    packed [0x22, 1, 0x74]
+  packed (0x12 :: varintBytes message.size 0) ++ message
+
+/-- An RPC of the size of the largest gossip message passes, and one byte more does not.
+
+The size is `max_message_size()` of the consensus p2p interface, which the oracle computes.
+
+It counts the whole encoded RPC, so the RPC here is one message whose data fills it.
+
+The one test case runs four payload caps.
+
+They are none, the last whose size is the least one of 1 MiB, the next one, and mainnet's. -/
+def rpcBound (oracle : Oracle) : Property IO := propertyM do
+  pure do
+    for cap in [0, 897875, 897876, maxPayloadSize.toNat] do
+      let some bound := (← oracle.ask ["rpc_bound", toString cap]).toNat? | failWith "oracle"
+      if cap ≤ 897875 then bound === 2 ^ 20
+      else ensure (2 ^ 20 < bound) s!"a cap of {cap} gives the least size"
+      for size in [bound, bound + 1] do
+        let case := s!"a cap of {cap}, an RPC of {size} bytes"
+        let some n := ((List.range 24).map (size - ·)).find? (bulkSize · == size)
+          | failWith s!"{case}: no data gives that size"
+        let bytes := bulkRpc n
+        bytes.size === size
+        match decodeRpc (UInt64.ofNat cap) bytes with
+        | .ok rpc =>
+          ensure (size ≤ bound) s!"{case}: an RPC past the bound passes"
+          ensure (rpc.publish.map (fun m => (m.data.size, m.topic)) == [(n, "t")] &&
+            rpc.subscriptions.isEmpty && rpc.control == {}) s!"{case}: another RPC"
+        | .error (.tooLong got limit) =>
+          ensure (bound < size && got == size && limit == bound) s!"{case}: too long"
+        | .error _ => failWith s!"{case}: refused for another reason"
+
 /-- The properties that must pass. -/
 def passing (oracle : Oracle) (cases : Nat) : List (String × Property IO) := [
   ("protobuf: the records of a message", (recordsRead oracle).withTests cases),
@@ -597,6 +645,7 @@ def passing (oracle : Oracle) (cases : Nat) : List (String × Property IO) := [
   ("rpc: an RPC decodes as the schema says", (rpcDecode oracle).withTests cases),
   ("rpc: the rules that EthLib documents", (rpcRules oracle).withTests cases),
   ("rpc: the package reads and writes EthLib's bytes", (rpcEncode oracle).withTests cases),
+  ("rpc: the largest RPC passes, and one byte more does not", (rpcBound oracle).withTests 1),
   ("rpc: the flags of a subscription", partialFlags.withTests cases),
   ("rpc: the extensions message in the first RPC alone", extensionsOrder.withTests cases)]
 
