@@ -5,9 +5,9 @@ The references are in `oracle/kernels.py` and `oracle/kernels_*.py`, and `oracle
 
 ```bash
 cd tests/property
-lake exe kernels-property 1000                       # Every group, about 7 minutes.
+lake exe kernels-property 1000                       # Every group, about 9 minutes.
 HEDGEHOG_ONLY=montgomery lake exe kernels-property 1000
-HEDGEHOG_ONLY=finding lake exe kernels-property      # The finding, with its counterexample.
+HEDGEHOG_ONLY=hoodi lake exe kernels-property        # The two properties of the finding.
 ETHLIB_UCD=$PWD/UnicodeData.txt HEDGEHOG_ONLY=unicode lake exe kernels-property
 ```
 
@@ -16,16 +16,54 @@ So the modulus of the Montgomery arithmetic, the limb count, the rate of the spo
 
 ## Result
 
-One finding, a BUG in data: `ChainConfig.hoodi` activates Glamsterdam at a time that both of its sources have withdrawn.
+One finding, a BUG in data: `ChainConfig.hoodi` activated Glamsterdam at a time that both of its sources had withdrawn.
+Upstream fixed it in pull request #3502, and the two properties that stated it pass.
 No other property found a place where EthLib deviates from its source.
 Every arithmetic kernel, every constant table and every hash internal of this area agrees with its reference on the inputs generated.
 That is a negative result on those inputs, not a proof: see Not covered.
 
-65 properties: 61 pass, 2 state the finding and fail by design, 2 pin a condition that a docstring states and fail by design.
+57 properties, and all pass.
+
+## On upstream master of 2026-12-11
+
+The driver was last run on upstream master of 2026-12-11.
+At 100 cases the 57 properties pass, with the exit code 0 in 50 seconds; at 1,000 cases they pass with every minimum met, in 9 minutes.
+The tables name EthLib's definitions as that tree does.
+Their shares are those of the round, but for the rows of the machines, of Hoodi and of the Jacobian formulas, which are of the run on that tree.
+
+The round had 65 properties: 61 passed, 2 stated the finding and failed by design, and 2 pinned a condition that a docstring states and failed by design.
+The 2 of the finding pass on that tree, under the names `active fork: hoodi` and `network constants: hoodi`: see finding 1.
+They replace the 2 that compared Hoodi below the withdrawn time and without Glamsterdam, which state less.
+
+Six properties are gone, each with the definitions that it tested:
+
+- `montgomery machine: the field of secp256k1`: #3501 moved secp256k1 from the limbs of `Montgomery` to a form of its own on four words of 64 bits, and `Secp256k1.Fp.params` went with it.
+  The curves driver tests that form (`findings/curves.md`).
+- `montgomery split: 8 limbs at every row`, `montgomery split: 12 limbs at every row` and `pinned: the product in two parts above R / 2`: #4882 removed `Montgomery.mulLow` and `mulHigh`, when `Fp` of BLS12-381 took a product on six words of 64 bits.
+- `pinned: a scalar beyond the fuel`: #5013 removed the fuel of the scalar product, and `Jacobian.mulNat k` takes any scalar.
+- `frame: chains, search and ordered vectors`: #5460 removed `HashSig.lean` and `Wots.lean`.
+
+So the group of the findings and the group of the pinned conditions are both empty, and gone.
+
+Five changes of upstream changed what a property states or draws:
+
+- `Montgomery.inv` no longer raises to the power `p - 2`.
+  Since #5023 it keeps a candidate that the modulus gives when the product of the candidate and the element is one, and otherwise runs the extended Euclidean algorithm.
+  The model of the machines is that algorithm, and the product of an element and its inverse is the gcd of the element and the modulus, at any modulus.
+  A generated modulus gives no candidate, a wrong one or the inverse itself, by its value, so that each branch of `inv` runs.
+- The window of the SHA-256 schedule moves sixteen words at a step since #3803, where it moved one.
+  The property reads the 64 words as the sixteen of each of four windows; see HARNESS.
+- `Jacobian.mulNat` and `mulAdd` take no fuel since #5013, so the property compares the product of the whole scalar, where it compared that of the scalar modulo `2^fuel`.
+  `Jacobian.ofAffine` is gone since #4116, and the property reads `ShortWeierstrass.Point.toJacobian` in its place, at a point and at infinity.
+- A blob schedule of a chain carries the fork that keys it, or none, since #3702, and its target and maximum are words of 64 bits since #4008.
+  The generator draws the key, and builds a schedule with `BlobSchedule.ofNat`.
+- #4382 and #4368 removed `natToBytes4` and `bytesToUint64`, so the two properties of bytes at any width lost the assertions on them.
+
+The other changes are renames, which the tables follow.
 
 ## What was tested
 
-Cases are those of the last full run, `lake exe kernels-property 1000`, which took 7 minutes.
+Cases are those of the last full run, `lake exe kernels-property 1000`, which took 9 minutes.
 Shares are those of a full run at 1,000 cases; they move by a few points from one run to the next.
 A share is the part of the test cases that a label counts; for a state machine a test case is a sequence, so a share counts the sequences in which the branch ran at least once.
 "min" is a minimum that the property requires with `cover`, set at about a third of the share seen.
@@ -35,42 +73,40 @@ Every row passed.
 
 | Property | EthLib definitions | Parameters varied | Reference | Cases | Shares |
 | --- | --- | --- | --- | --- | --- |
-| machine: any modulus of 8 limbs | `Montgomery.ofNat`, `toNat`, `mul`, `add`, `sub`, `neg`, `inv`, `pow`, `powLimbs`, `toBytesBE`, `ofBytesBE`, `ofFin`, `toFin`, `Limbs.ofNat`, `Limbs.val`, `Modulus` | any odd modulus below `2^256`: nine named ones, just below `R`, either side of `R / 2`, tiny, limb patterns, any; operands by integer and by Montgomery form | `Nat` | 1000 sequences of 1 to 50 | `2 p > R` 49%; mul: final subtraction fired 46% (min 15), did not fire 69% (min 20), a word above the limbs 22% (min 5); add: sum of forms `≥ p` 46% (min 15), exactly `p` 7% (min 2), `≥ R` 12%; sub: borrows 61% (min 20), equal forms 23%; inv of zero 6%, of an element with no inverse 11% |
-| machine: any modulus of 12 limbs | the same | any odd modulus below `2^384` | `Nat` | 1000 sequences | fired 48%, a word above 22%, sum `≥ p` 46%, exactly `p` 8%, borrows 62% |
-| machine: the field of secp256k1 | the same at `Secp256k1.Fp.params` | operands | `Nat` | 1000 sequences | fired 60%, a word above 63%, sum `≥ R` 39% |
-| machine: `Fr` of BLS12-381 | the same at `Bls.Fr.params` | operands | `Nat` | 1000 sequences | fired 57%, sum `≥ p` 45%, borrows 61% |
-| machine: `Fp` of BLS12-381 | the same at `Bls.Fp.params`, whose product is `mulHigh` after `mulLow` | operands | `Nat` | 1000 sequences | fired 57% (4.6% before the generator was fixed, see Findings), sum `≥ p` 46% |
+| machine: any modulus of 8 limbs | `Montgomery.ofNat`, `toNat`, `mul`, `add`, `sub`, `neg`, `inv`, `pow`, `powLimbs`, `toBytesBE`, `ofBytesBE`, `ofFin`, `toFin`, `Limbs.ofNat`, `Limbs.val`, `Modulus` | any odd modulus below `2^256`: nine named ones, just below `R`, either side of `R / 2`, tiny, limb patterns, any; operands by integer and by Montgomery form; a candidate for the inverse that is absent, wrong or right | `Nat` | 1000 sequences of 1 to 50 | `2 p > R` 51%; mul: final subtraction fired 48% (min 15), did not fire 71% (min 20), a word above the limbs 23% (min 5); add: sum of forms `≥ p` 45% (min 15), exactly `p` 7% (min 2), `≥ R` 13%; sub: borrows 61% (min 20), equal forms 22%; inv of zero 5%, of an element with no inverse 11%, with no candidate 16%, with a wrong candidate 12%, with a right one 9% |
+| machine: any modulus of 12 limbs | the same | any odd modulus below `2^384` | `Nat` | 1000 sequences | fired 48%, a word above 23%, sum `≥ p` 47%, exactly `p` 6%, borrows 60%; inv with no candidate 11%, with a wrong candidate 15%, with a right one 11% |
+| machine: `Fr` of BLS12-381 | the same at `Bls.Fr.params`, whose candidate comes from the divsteps on words | operands | `Nat` | 1000 sequences | fired 58%, sum `≥ p` 43%, borrows 59%; inv with a right candidate 35%, with a wrong one 6%, all at zero |
+| machine: `Fp` of BLS12-381 | the same at `Bls.Fp.params`, whose product, sum and difference run on six words of 64 bits | operands | `Nat` | 1000 sequences | fired 58% (4.6% before the generator was fixed, see Findings), sum `≥ p` 48%; inv with a right candidate 34%, with a wrong one 6%, all at zero |
 | bytes: any modulus of 8 and of 12 limbs | `Montgomery.ofBytesBE`, `wordBE`, `limbBE`, `ltWords` | modulus, offset, a buffer that ends early | `Nat` | 2 x 1000 | below `p` 55%, exactly `p` 23%, above 22%, ends early 32% |
 | words: the product on 1 to 16 limbs | `Montgomery.mulWords`, `step`, `reduce`, `Words`, `num` | the limb count from 1 to 16, the modulus, `b ≥ p` | `Nat` | 1000 | fired 27% (min 5), a word above 8%, each count 4% to 9% |
-| split: 8 and 12 limbs at every row | `Montgomery.mulLow`, `mulHigh`, `mulRows` | the row of the split from 0 to `n`, the modulus | `Nat` | 2 x 1000 | `2 p ≤ R` 51% (min 15), fired 30%; above `R / 2` the parts gave the product in 42% and another number in 6% |
 
 The shares of a branch in the model come from a simulation of the rows on `Nat` (`Mont.ciosBranches`), not from EthLib.
 
-### Forks and chain configurations (`Base/Fork.lean`, `Base/ChainConfig.lean`, `Execution/Fees/BlobBaseFee.lean`)
+### Forks and chain configurations (`Base/Fork.lean`, `Base/ChainConfig/`, `Execution/Fees/BlobBaseFee.lean`)
 
 | Property | EthLib definitions | Parameters varied | Reference | Cases | Shares |
 | --- | --- | --- | --- | --- | --- |
 | fork order and comparison | `Fork`, `<`, `≤`, `compare`, `==`, `Fork.name` | every pair of the 29 forks | the list of names in the oracle, from EIP-7568 and the meta EIPs | 1000 | `a < b` 49%, `a = b` 4% |
 | fork names read back | `Fork.ofName?` | names, other cases, names of one layer | the list | 1000 | the text is a name 28% |
 | active fork: mainnet | `ChainConfig.mainnet`, `activeFork`, `Activation.reached` | block number and timestamp on, one before and one after each activation | a table from EIP-6953, EIP-7600, EIP-7607 | 1000 | on an activation or one before 69% (min 25), a time fork active 66% (min 20), timestamp past a fork the number is not 59% |
-| active fork: hoodi, before 1793036568 | `ChainConfig.hoodi` | the same, timestamps below the Glamsterdam time | the genesis file, EIP-7600, EIP-7607 | 1000 | on an activation or one before 74% |
-| network constants | `mainnet`, `hoodi`: chain ID, deposit contract, every activation, `Ordered`, `activationsOrdered` | -- | the tables | 2 x 1 | -- |
-| active fork: generated configurations | `activeFork`, `Ordered`, `activationsOrdered`, `Activation.le` | any list of forks and activations, ordered or not, ties, forks never reached | the latest reached fork; the last reached in an ordered list | 1000 | ordered 80% (min 25), no fork active 24% (min 8), two reached forks share an activation 41% (min 12) |
-| blob schedule of a chain at a block | `blobScheduleAt`, `chainBlobSchedule` | any list of schedules, ties | the last reached in the list | 1000 | sets one 52% (min 15), sets none 48%, a tie 9% (min 3) |
+| active fork: hoodi | `ChainConfig.hoodi` | the same | the genesis file at the commit that `tests/sources.toml` pins, EIP-7600, EIP-7607 | 1000 | on an activation or one before 74% |
+| network constants | `mainnet`, `hoodi`: chain ID, deposit contract, every activation, `Ordered`, `blockForksPrecedeTimeForks` | -- | the tables | 2 x 1 | -- |
+| active fork: generated configurations | `activeFork`, `Ordered`, `blockForksPrecedeTimeForks`, `Activation.le` | any list of forks and activations, ordered or not, ties, forks never reached | the latest reached fork; the last reached in an ordered list | 1000 | ordered 80% (min 25), no fork active 24% (min 8), two reached forks share an activation 41% (min 12) |
+| blob schedule of a chain at a block | `blobScheduleAt`, `chainBlobSchedule`, `BlobSchedule.ofNat` | any list of schedules, each keyed by a fork or by none, ties | the last reached in the list | 1000 | sets one 52% (min 15), sets none 48%, a tie 9% (min 3) |
 | blob schedule of every fork | `BlobBaseFee.blobSchedule` | every fork | EIP-4844, EIP-7691, EIP-8134, EIP-8135 | 1000 | before Dencun 65% |
 
 ### The base layer (`Base/`)
 
 | Property | EthLib definitions | Parameters varied | Reference | Cases | Shares |
 | --- | --- | --- | --- | --- | --- |
-| big-endian bytes at any width | `natToBytes`, `natToBytes4`, `bytesToNat` | width 0 to 40, a number that fits and one that does not | digits on `Nat` | 1000 | fits 46%, does not fit 54% (min 18), width zero 12% |
-| little-endian bytes at any width | `uintToBytes`, `bytesToUint`, `bytesToUint64` | width 0 to 40, every width from 0 to 8 | `Nat` | 1000 | does not fit 57%, each width 0 to 8 about 9% |
+| big-endian bytes at any width | `ByteOrder.toBE`, `ofBE` | width 0 to 40, a number that fits and one that does not | digits on `Nat` | 1000 | fits 46%, does not fit 54% (min 18), width zero 12% |
+| little-endian bytes at any width | `ByteOrder.toLE`, `ofLE` | width 0 to 40, every width from 0 to 8 | `Nat` | 1000 | does not fit 57%, each width 0 to 8 about 9% |
 | 32-bit word helpers | `rotl32`, `uint32OfBytes`, `uint32Byte` | shifts 0 to 255 | `Nat` | 1000 | shift 0 mod 32 6%, 32 or more 26% |
 | a word, its bytes, its address | `U256.toBeBytes`, `fromBeBytes`, `toSigned`, `fromSigned`, `toAddressMasked`, `Address.toU256` | 0, 1, `2^255 - 1`, `2^255`, `2^256 - 1`, `2^160`, any | `Nat`, `Int` | 1000 | `≥ 2^255` 40%, `≥ 2^160` 79% |
 | an integer as a signed word | `U256.fromSigned` | integers inside and outside `[-2^255, 2^255)` | `Int` | 1000 | outside 46% |
-| byte strings | `packBytes`, `exactBytes?`, `readBytes`, `byteAt`, `xorBytes`, `xorByteArray` | unequal lengths, a read that ends at the end | lists | 1000 | second shorter 26%, longer 26% (min 8 each) |
+| byte strings | `bytesOfVector`, `exactBytes?`, `readBytes`, `byteAtOrZero`, `xorBytes`, `xorByteArray` | unequal lengths, a read that ends at the end | lists | 1000 | second shorter 26%, longer 26% (min 8 each) |
 | hexadecimal | `hexString`, `hexNat`, `hexValue?`, `byteHexDigits` | width below, at and above the digits | `Nat` | 1000 | below 35%, at 23%, above 42% |
-| bounds on a length | `Length.hasAtLeast`, `decideLeLength`, `decideLengthLt` | bound below, at and above the length | `List.length` | 1000 | 31%, 29%, 40% |
+| bounds on a length | `Networking.Snappy.hasAtLeast`, `decideLeLength`, `decideLengthLt`, which #4002 moved out of `Base` | bound below, at and above the length | `List.length` | 1000 | 31%, 29%, 40% |
 | 64-bit helpers | `Uint64.ofNatChecked`, `saturatingSub`, `subChecked`, `integerSquareroot`, `GWEI_TO_WEI`, `ensure` | `2^64 - 1`, `2^64`, equal operands, squares and their neighbours | `Nat` | 1000 | exactly `2^64` 9%, equal operands 34% |
 | the gas limit toward a target | `gasLimitToward` | parent at multiples of 1024, target one step away and one past it | `is_gas_limit_target_compatible` of the consensus specifications, transcribed; the strict bound of EIP-1559 | 1000 | above the step 29%, below 29% (min 9 each), exactly one step 16%, one past 15%, parent below 2048 19% |
 
@@ -84,7 +120,7 @@ The shares of a branch in the model come from a simulation of the rows on `Nat` 
 | sha256: compression on any state | `Sha256.compress`, `Window.ofBlock`, `Window.next`, `rounds` | any 8 words of state, any block, an offset | FIPS 180-4 §6.2.2 transcribed, checked against hashlib at start | 1000 | the initial hash value 18% |
 | ripemd160: compression on any state | `Ripemd160.compress`, `line`, `step`, `f` | any chaining value, any block | the authors' pseudo-code transcribed, checked against pycryptodome | 1000 | -- |
 | keccak: steps, rounds and permutation | `theta`, `rho`, `pi`, `chi`, `round`, `keccakF` | any state, a single lane set, every round index | FIPS 202 §3.2 transcribed, checked against hashlib SHA3-256 | 1000 | each round about 4% |
-| keccak: the sponge at every rate | `spongeAbsorb`, `Internal.absorbBlock`, `absorbBlocks`, `pad`, `blockCount` | every rate of whole lanes, 8 to 192 bytes; lengths around a block | the sponge transcribed, checked against pycryptodome at 144, 136, 104 and 72 | 1000 | rate above 136 26% (min 9), below 72 28% (min 9), message fills its last block 22% (min 7) |
+| keccak: the sponge at every rate | `Internal.spongeAbsorb`, `absorbBlock`, `absorbBlocks`, `laneAt`, `pad`, `blockCount` | every rate of whole lanes, 8 to 192 bytes; lengths around a block | the sponge transcribed, checked against pycryptodome at 144, 136, 104 and 72 | 1000 | rate above 136 26% (min 9), below 72 28% (min 9), message fills its last block 22% (min 7) |
 | keccak: the padding at every rate | `padding`, `paddingByte` | rates 1 to 250, lengths to `2^70` | FIPS 202 §5.1 | 1000 | one byte 10%, a whole block 18% |
 | keccak: the hasher and both digests | `Hasher256`, `keccak256`, `keccak512`, `squeeze256`, `squeeze512` | chunks around 136 and 272 bytes | the sponge | 1000 | a block exactly 6% |
 | crc: any generator | `Crc.digest`, `value`, `remainder`, `shift`, `shiftByte`, `reverseBits`, `Crc32.crc32`, `Crc32c.crc32c` | any generator polynomial of degree 32 | a bitwise CRC, checked against zlib and crc32c | 1000 | a named generator 18%, shorter than 32 bits 34% |
@@ -99,18 +135,18 @@ The shares of a branch in the model come from a simulation of the rows on `Nat` 
 | final exponentiation and cyclotomic formulas | `finalExponentiation`, `cyclotomicSquare`, `cyclotomicPow` | any element; exponents 0 to 5, `blsX`, 64 bits | py_ecc powers | 250 | zero 6% |
 | the value of the BLS12-381 pairing | `Bls.pairing`, `millerLoop`, `G1.mulNat`, `G2.mulNat`, `toAffine` | multiples of both generators | py_ecc `pairing`, all 12 coefficients, and bilinearity | 50 | -- |
 | the Miller loop of any parameter | `millerLoop`, `millerSteps`, `millerDouble`, `millerAdd`, `lineValue` | `s` from 1 to `2^64`, powers of two, all bits set | the Miller function by py_ecc's affine lines | 50 | `s = blsX` 12%, power of two 38%, all bits set 30% |
-| `Fp12` and `Fp2` of alt_bn128 | `Fp12.mul`, `add`, `sub`, `inverse`, `frobenius`, `frobeniusPow`, `powBits`, `scale`, `ofFp2`; `Fp2.mul`, `inv`, `conj`, `powBits` | elements, exponents, 0 to 12 Frobenius maps | py_ecc | 1000 | zero 8% |
+| `Fp12` and `Fp2` of alt_bn128 | `Fp12.mul`, `add`, `sub`, `inverse`, `frobenius`, `frobeniusPow`, `Base.powBits`, `scale`, `ofFp2`; `Fp2.mul`, `inv`, `conj`, `powNat` | elements, exponents, 0 to 12 Frobenius maps | py_ecc | 1000 | zero 8% |
 | scenario: an accumulator in `Fp12` (`Command`) | 7 commands over both curves: multiply, square, invert, Frobenius, easy part, cyclotomic square, cyclotomic power | sequences of 1 to 20 | py_ecc | 1 in order, 2 x 250 madhouse | reached the cyclotomic subgroup 62%, a cyclotomic square ran 27%, a cyclotomic power 16%, an inverse of zero 4% |
 
 ### Key derivations (`Cryptography/Hash/`)
 
 | Property | EthLib definitions | Parameters varied | Reference | Cases | Shares |
 | --- | --- | --- | --- | --- | --- |
-| HMAC-SHA-256 | `Hmac.hmac`, `hmac32`, `blockKey` | key and message around 0, 64, 128, 192 bytes | hmac | 1000 | key exactly a block 6% (min 1), one byte longer 4%, longer 43% (min 15), empty 24% |
+| HMAC-SHA-256 | `Hmac.hmacSha256Bytes`, `hmacSha256`, `blockKey` at SHA-256 | key and message around 0, 64, 128, 192 bytes | hmac | 1000 | key exactly a block 6% (min 1), one byte longer 4%, longer 43% (min 15), empty 24% |
 | HKDF | `Hkdf.expand`, `hkdf`, `extract`, `expandBlocks` | output 0, around multiples of 32, around `255 * 32`, larger; key around 32; empty info and salt | RFC 5869 §2.3 transcribed | 1000 | exactly 255 blocks 8% (min 2), longer 20% (min 6), key shorter than 32 29% (min 8), output empty 10% |
-| PBKDF2 | `Pbkdf2.pbkdf2`, `block`, `blocks`, `iterate` | iterations 0 to 40, output around multiples of 32, long passwords, empty salt | hashlib | 1000 | no iteration 20% (min 6), one 16%, several blocks 58% (min 20) |
+| PBKDF2 | `Pbkdf2.pbkdf2Sha256`, `block`, `blocks`, `iterate` | iterations 0 to 40, output around multiples of 32, long passwords, empty salt | hashlib | 1000 | no iteration 20% (min 6), one 16%, several blocks 58% (min 20) |
 | the Concatenation KDF | `ConcatKdf.concatKdf`, `blocks` | output around multiples of 32, empty secret and info | SP 800-56C §4.1 transcribed | 1000 | several blocks 60%, empty output 18% |
-| the limits of the lengths | `Pbkdf2.MAX_LENGTH`, the refusals of `pbkdf2`, `concatKdf`, `scrypt` | `(2^32 - 1) * 32` and one past it | the texts | 50 | one past 36% |
+| the limits of the lengths | `Pbkdf2.MAX_LENGTH`, the refusals of `pbkdf2Sha256`, `concatKdf`, `scrypt` | `(2^32 - 1) * 32` and one past it | the texts | 50 | one past 36% |
 | scrypt | `Scrypt.scrypt`, `validCost` | `N` from 0 to `2^17`, `r` from 0 to 4, `p` from 0 to 3, output around multiples of 32 | hashlib, and the rules of RFC 7914 §2 | 250 | accepted 38%, `N = 2^15` at `r = 1` 2%, `N = 2^16` at `r = 1` 4%, several blocks mixed 53% |
 
 ### Jacobian formulas (`Cryptography/Jacobian.lean`)
@@ -118,23 +154,22 @@ The shares of a branch in the model come from a simulation of the rows on `Nat` 
 | Property | EthLib definitions | Parameters varied | Reference | Cases | Shares |
 | --- | --- | --- | --- | --- | --- |
 | constants of secp256k1 and P-256 | moduli, orders, `a`, `b`, generators | -- | py_ecc, OpenSSL | 1 | -- |
-| any curve over a small prime | `Jacobian.add`, `double`, `mulBits`, `mulAdd`, `toAffine`, `ofAffine`, `infinity` | 19 primes, any `a` and `b`, any `Z`, the fuel | the affine law of SEC 1 §2.2.1 on `Nat` | 1000 | `a = 0` 32%, `a = -3` 29% (min 10 each), `P = Q` 24% (min 6), `P = -Q` 25% (min 7), `P` at infinity 12% (min 4), order two 15% (min 1), `Q` with `Z = 1` 32%, scalar is the order 16% (min 5), scalar beyond the fuel 20% |
-| generators at the edges of the order | `Secp256k1.Point.mulBits`, `mulAdd`; `Secp256r1.Point.mulBits` | scalars 0, 1, `n - 1`, `n`, `n + 1`, `2^256 - 1`, any | py_ecc, OpenSSL | 250 | scalar 0 mod `n` 16% and 21%, above `n` 16% and 23%, the two products cancel 50% |
+| any curve over a small prime | `Jacobian.add`, `double`, `mulNat`, `mulAdd`, `toAffine`, `infinity`, `ShortWeierstrass.Point.toJacobian` | 19 primes, any `a` and `b`, any `Z`, scalars of 0 to 10 bits and around the order of the point | the affine law of SEC 1 §2.2.1 on `Nat` | 1000 | `a = 0` 31%, `a = -3` 33% (min 10 each), `P = Q` 26% (min 6), `P = -Q` 24% (min 7), `P` at infinity 10% (min 4), order two 17% (min 1), `Q` with `Z = 1` 33%, scalar is the order 18% (min 5) |
+| generators at the edges of the order | `Secp256k1.Point.mulNat`, `mulAdd`; `Secp256r1.Point.mulNat` | scalars 0, 1, `n - 1`, `n`, `n + 1`, `2^256 - 1`, any | py_ecc, OpenSSL | 250 | scalar 0 mod `n` 16% and 21%, above `n` 16% and 23%, the two products cancel 50% |
 
-### Unicode (`Base/Unicode.lean`, `Base/Unicode/Data.lean`)
+### Unicode (`Cryptography/Unicode.lean`, `Cryptography/Unicode/Data.lean`)
 
 | Property | EthLib definitions | Parameters varied | Reference | Cases | Shares |
 | --- | --- | --- | --- | --- | --- |
 | every code point | `Unicode.decompose`, `combiningClass`, `lookup`, both tables | all 1,114,112 code points but the 2,048 surrogates | `unicodedata` 15.1.0: 287,346 code points compared; or `UnicodeData.txt` of 16.0.0: all 1,112,064 | 1 test | 68 entries unknown to 15.1.0 |
 | the order of marks | `Unicode.nfkd`, `canonicalOrder`, `insertMark` | strings of marks of the tables, starters, decomposing code points, Hangul | the same | 1000 | two marks out of order 14%, of one class 16% (min 5 each), a starter between marks 15% |
 
-### Trusted setup and signature frame (`Cryptography/Kzg/TrustedSetup*.lean`, `HashSig.lean`, `Wots.lean`)
+### Trusted setup (`Cryptography/Kzg/TrustedSetup*.lean`)
 
 | Property | EthLib definitions | Parameters varied | Reference | Cases | Shares |
 | --- | --- | --- | --- | --- | --- |
 | every point of the ceremony | `g1LagrangeHex`, `g1MonomialHex`, `g2MonomialHex` | all 8,257 points | the preset that eth-consensus-specs ships | 1 | -- |
 | the decoded points | `TrustedSetup.ofHex`, `ofBytes`, `bitReversalPermutation` | 24 indices, all 65 points of `G2` | the text; the sum of the Lagrange points is the generator | 1 | -- |
-| chains, search and ordered vectors | `Wots.chain`, `findFirst`, `HashSig.ofFnInOrder`, `unpackBytes?` | start, steps, fuel, offsets | lists, and the count of calls | 1000 | chain reaches the last position 34%, a trial passes 19%, the object ends at the end of the buffer 34% |
 
 The harness was checked for sensitivity by breaking a reference in three places.
 A sponge that absorbs only 136 bytes at rates above 144 failed the sponge property, shrunk to rate 152 and the empty message in 8 shrinks.
@@ -145,9 +180,17 @@ Each reference was then restored and compared with its copy.
 
 ## Findings
 
-### 1. BUG (stale data): Hoodi activates Glamsterdam at a time its sources withdrew
+### 1. BUG (stale data, FIXED): Hoodi activates Glamsterdam at a time its sources withdrew
 
-Reported upstream as issue #3490.
+Reported upstream as issue #3490, and fixed in pull request #3502, which ends the activations of Hoodi at BPO2.
+The repository eth-clients/hoodi has since scheduled Glamsterdam again, at another time.
+Its genesis file at the commit that `tests/sources.toml` now pins has `"amsterdamTime": 1797361944`, and its `config.yaml` has `GLOAS_FORK_EPOCH: 143616`, the epoch that starts at that time.
+Upstream took the pin and the activation in #5438, so on upstream master of 2026-12-11 `ChainConfig.hoodi` ends with `(.glamsterdam, .time 1797361944)`.
+The row of Hoodi in EIP-7773 is still empty at the revision that the text of `hoodi` links, so the genesis file alone gives the time, as that text says.
+I read the two files of eth-clients/hoodi and that revision of the EIP over the network on 2026-12-11.
+The table of `oracle/kernels_chain.py` has the same activation, read from the same file.
+On that tree the two properties of the finding pass, in the group of forks and chain configurations: `active fork: hoodi` and `network constants: hoodi` compare all of Hoodi.
+What follows is the finding as it was made.
 
 - Definition: `ChainConfig.hoodi`, `EthLib/Base/ChainConfig.lean:214`, the last activation, line 236: `(.glamsterdam, .time 1793036568)`.
 - Shrunk counterexample: block 0, timestamp 1793036568.
@@ -181,7 +224,7 @@ open EthLib.Base
 #eval ChainConfig.hoodi.activeFork 0 1793036568  -- some glamsterdam
 ```
 
-The one command that shows it:
+The one command that showed it, where `HEDGEHOG_ONLY=hoodi` now selects the two properties:
 
 ```bash
 HEDGEHOG_ONLY=finding lake exe kernels-property
@@ -195,8 +238,8 @@ HEDGEHOG_ONLY=finding lake exe kernels-property
       rhs: "bpo2"
 ```
 
-The reference in `oracle/kernels_chain.py` holds Hoodi as its genesis file has it, without Glamsterdam.
-The passing properties compare Hoodi below that timestamp, and its other activations.
+The reference in `oracle/kernels_chain.py` then held Hoodi as its genesis file had it, without Glamsterdam.
+The passing properties then compared Hoodi below that timestamp, and its other activations.
 The first version of the reference had copied the number from EthLib, and the property passed: the finding came from reading EIP-7773 for a number I could not confirm from memory.
 
 ### 2. Generator (not a deviation): the final subtraction almost never fired at `Fp` of BLS12-381
@@ -211,13 +254,15 @@ The first version of the reference had copied the number from EthLib, and the pr
 ### 3. Notes: behaviour outside a stated condition, pinned
 
 These are stated in the docstrings, so they are not deviations.
-The driver keeps each as a property that fails by design, in a group of its own.
+The driver kept the first two as properties that failed by design, in a group of their own, until upstream removed what they pinned.
 
-- `Montgomery.mulLow` and `mulHigh` give the product only when `2 p ≤ R`, as the text of `mulLow` and the theorem `mulHigh_mulLow` say.
-  Above `R / 2` they gave another number in 6% of the cases: shrunk to `p = 2^256 - 1`, a split at row 1, `a = b = p - 1`, where the parts give `2^256 - 2^32` and the product is 1.
-  EthLib splits the product only at `Fp` of BLS12-381, where `2 p < R`, and the instance proves it.
-- `Jacobian.mulBits fuel k` asks for `k < 2^fuel`; a larger scalar loses its higher bits, so `mulBits 0 7 P` is the point at infinity.
-- `natToBytes len n` and `uintToBytes k n` keep `n mod 256^len`, as both texts say; the properties check exactly that on numbers that do not fit.
+- `Montgomery.mulLow` and `mulHigh` gave the product only when `2 p ≤ R`, as the text of `mulLow` and the theorem `mulHigh_mulLow` said.
+  Above `R / 2` they gave another number in 6% of the cases: shrunk to `p = 2^256 - 1`, a split at row 1, `a = b = p - 1`, where the parts gave `2^256 - 2^32` and the product is 1.
+  EthLib split the product only at `Fp` of BLS12-381, where `2 p < R`, and the instance proved it.
+  Upstream removed both functions in #4882.
+- `Jacobian.mulBits fuel k` asked for `k < 2^fuel`; a larger scalar lost its higher bits, so `mulBits 0 7 P` was the point at infinity.
+  Upstream removed the fuel in #5013.
+- `ByteOrder.toBE len n` and `toLE k n` keep `n mod 256^len`, as both texts say; the properties check exactly that on numbers that do not fit.
 - `U256.fromSigned` reduces modulo `2^256` outside the range, as its text says.
 - `gasLimitToward` has no floor of 5000.
   That is the rule of Gloas, `is_gas_limit_target_compatible`, which has none either, and `Engine/BuildPayload.lean` raises its target to 5000 before the call and says so.
@@ -240,6 +285,10 @@ The driver keeps each as a property that fails by design, in a group of its own.
 - `Mont.genModulus` subtracted up to `2^41` from `R`, which is 0 at one limb; the product on words then ran at `p = 0` and failed, shrunk to one limb.
   The distance is now bounded by `R / 4`.
 - The first reference of Hoodi copied EthLib's Glamsterdam time: see finding 1.
+- The property of the SHA-256 compression read the schedule as the first word of the window after each of 64 steps.
+  Since #3803 a step gives the sixteen words after the window.
+  So on upstream master of 2026-12-11 the property failed at its first case, shrunk to the initial hash value and a block of 64 bytes `ff`: the second word that it read was `W_16`.
+  The compression itself agreed; the property now reads the sixteen words of each of four windows.
 
 ## Not covered
 
@@ -247,7 +296,8 @@ The driver keeps each as a property that fails by design, in a group of its own.
 - Limb counts other than 8 and 12 for the stored form: `Limbs` has two instances.
   The product on words runs at 1 to 16 limbs, and nothing else is generic in the count.
 - An even modulus, a modulus of `R` or more: the structure `Modulus` cannot hold one, since its proofs are checked at run time here.
-- Moduli of 8 and 12 limbs are generated, but a modulus is compiled into EthLib at three instances only; the generic code ran unspecialized (`@[nospecialize]`), so the unrolled code of a fourth instance was not exercised.
+- Moduli of 8 and 12 limbs are generated, but a modulus is compiled into EthLib at two instances only, `Fr` and `Fp` of BLS12-381; the generic code ran unspecialized (`@[nospecialize]`), so the unrolled code of a third instance was not exercised.
+- The forms on words of 64 bits (`Word64`, `Secp256k1/Montgomery.lean`, and that of P-256): the curves driver tests the one of secp256k1, and the one of P-256 only through its group law and its signatures.
 - Keccak at a rate that is not whole lanes, or of 200 bytes or more: FIPS 202 defines no sponge there and the text says so.
   Only the padding runs at those rates.
 - SHA-256 and RIPEMD-160 lengths of `2^61` bytes or more; the `inputTooLong` branches of PBKDF2 and the Concatenation KDF: no such buffer can be built.
@@ -260,10 +310,14 @@ The driver keeps each as a property that fails by design, in a group of its own.
 - The isogeny constants and the constants `beta`, `c1Psi`, `c2Psi`, `H_EFF_G2` of BLS12-381: every call of hash-to-curve and of the subgroup check reads all of them, and the first round compared those with py_ecc and arkworks.
 - The Miller loop for `s` of more than 64 bits, and the alt_bn128 pairing, whose value the first round compared.
 - `millerLoop` with `s = 0`.
-- Curves over small primes use primes up to 251; `mulAdd` runs with the first scalar reduced below `2^fuel`.
+- Curves over small primes use primes up to 251, with scalars of at most ten bits or just above the order of a point.
 - `Fork`-indexed fields (`Since`, `Until`, `During`, `decEqUnder`): their decision procedures carry proofs.
 - `ChainConfig.mainnet`: compared with a table I typed from EIP-6953 and read from EIP-7600 and EIP-7607 on 2026-11-20; the block numbers before the Merge are from memory of EIP-6953 and were not fetched.
-- No Sepolia or Holesky configuration exists in `Base` to compare.
+- `ChainConfig.sepolia`, which upstream added in #4496, is not compared; no Holesky configuration exists in `Base`.
+- The reader and the writer of a client's configuration file (`Base/ChainConfig/File.lean`), and the half of `Ordered` that orders the blob schedules.
+- `BlobSchedule.ofNat` on numbers that it refuses: the generator draws small ones, which it keeps.
+- SHA-512 and HMAC-SHA-512, which upstream added for the seed of BIP-39 in #5391: no property here runs their internals.
+- `ByteOrder.byteLength` and `ofBE?`.
 - The predecessor of a fork: `Base` has no such function.
 - Constant time: nothing here measures time.
 
@@ -283,7 +337,7 @@ What helped, concretely:
 - `cover` reports are clear: "passed 1000 tests, with insufficient coverage", and a ✗ on the label below its minimum.
 - `Selection.fromEnv`: `HEDGEHOG_ONLY=montgomery`, `HEDGEHOG_ONLY=finding`, `HEDGEHOG_ONLY="tower scenario"` were how I worked; a group with nothing selected prints nothing, which keeps a partial run readable.
 - `HEDGEHOG_RECHECK="0 17445416919550470856 3307693301880137653"` with `HEDGEHOG_ONLY` replayed the finding exactly, shrinks included, with no change to the driver.
-- `mustFail := true` makes a finding a standing test: the group of findings and the group of pinned conditions print their counterexamples on every run and return true.
+- `mustFail := true` made a finding a standing test: the group of findings and the group of pinned conditions printed their counterexamples on every run and returned true, until upstream emptied both.
 - `scenarioFrom` with a generated start state, a range `(.linear 1 20)` and a setup that annotates the state: all three were needed, and the setup is the only place the start state shows in a report.
 - `===` on `Except` compared `Uint64.subChecked` and the refusals of the key derivations directly.
 - `Gen.bytes` with `forAllWith bytesHex` replaced the list detour of the first round.
@@ -306,7 +360,7 @@ What was awkward:
   An optional check that the state after `apply` matches `next` on the fields a command declares would catch a drifted `next`.
 - `buildIn` sees the predicted state only; it was enough for "multiply by one while cyclotomic", but an operand that depends on the value of the accumulator cannot be built, since the value comes from the oracle.
 - `mustFail` returns false when a property passes by chance at a small run.
-  The pinned property on the split product fails in 6% of the cases, so I run it at 2,000 tests at least; a `mustFail` property would like its own minimum of tests.
+  The pinned property on the split product failed in 6% of the cases, so I ran it at 2,000 tests at least; a `mustFail` property would like its own minimum of tests.
 - A value drawn after a `discard` or after another draw shrinks less far, as USAGE warns: the pinned property on the fuel shrank the scalar to 7 where 1 fails too, because the point is drawn after it.
 - `Selection` has no way to list the names, and no negative selection (`all but the slow ones`).
 - `checkGroup` prints no time per property and no totals; the slow properties (pairings, final exponentiation) had to be found by timing groups.
