@@ -1,8 +1,12 @@
 # What oracle/kernels*.py import; hashlib, hmac, zlib and unicodedata are the standard library.
 # eth-consensus-specs ships the trusted setup of the KZG ceremony as a preset.
+# It declares eth-ssz-specs 0.1.0, and EthLib pins ssz-specs at v0.2.0, so this file overrides it:
+#     uv pip install --python .venv/bin/python -r oracle/requirements-kernels.txt \
+#         --override oracle/requirements-kernels.txt
 crc32c==2.9.post0
 cryptography==50.0.2
-eth-consensus-specs==1.7.0b4
+eth-consensus-specs==1.7.0b5
+eth-ssz-specs @ git+https://github.com/ethereum/ssz-specs@ce349963b90f029d510a28279b5042ed199c3bc6
 py-ecc==8.0.0
 pycryptodome==4.5.0
 # NFKD over every code point needs the tables of Unicode 16.0.0, which Python 3.14 has.

@@ -1,10 +1,10 @@
 import Property.Kernels.Common
-import EthLib.Base.Unicode
+import EthLib.Cryptography.Unicode
 
 /-!
 # NFKD over every code point
 
-`Base/Unicode.lean` decomposes by tables of Unicode 16.0.0 and orders by combining class.
+`Cryptography/Unicode.lean` decomposes by tables of Unicode 16.0.0 and orders by combining class.
 
 One test asks the decomposition and the class of all 1,114,112 code points, not a sample.
 
@@ -15,7 +15,7 @@ The host of Python 3.13 has Unicode 15.1.0, so it does not know what 16.0.0 adde
 A code point that it does not assign is counted, and compared only against the file.
 -/
 
-open Hedgehog Support EthLib EthLib.Base
+open Hedgehog Support EthLib EthLib.Cryptography
 
 namespace KernelsProperty.Uni
 

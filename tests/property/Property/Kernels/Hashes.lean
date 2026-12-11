@@ -103,9 +103,12 @@ def shaCompress (oracle : Oracle) : Property IO := propertyM do
       let r := Sha256.compress s bytes before h
       [r.a, r.b, r.c, r.d, r.e, r.f, r.g, r.h].map (·.toNat) ===
         (← parse (← oracle.ask (["sha_compress"] ++ state.map toString ++ [hex block])))
-      -- The schedule: `W_t` is the first word of the window after `t` steps.
+      -- The schedule: a window holds sixteen words, and a step gives the sixteen after them.
       let window := Sha256.Window.ofBlock bytes before h
-      let schedule := (List.range 64).map fun t => (Nat.repeat Sha256.Window.next t window).w0.toNat
+      let words (w : Sha256.Window) : List UInt32 := [w.w0, w.w1, w.w2, w.w3, w.w4, w.w5, w.w6,
+        w.w7, w.w8, w.w9, w.w10, w.w11, w.w12, w.w13, w.w14, w.w15]
+      let schedule := (List.range 4).flatMap fun steps =>
+        (words (Nat.repeat Sha256.Window.next steps window)).map (·.toNat)
       schedule === (← parse (← oracle.ask ["sha_schedule", hex block]))
     else failWith "the block is not whole"
 
@@ -181,11 +184,12 @@ def keccakSponge (oracle : Oracle) : Property IO := propertyM do
     classify "the message is one byte short of a block" (size % rate == rate - 1)
     classify "the message has several blocks" (size ≥ rate)
     let want ← parse (← oracle.ask ["keccak_absorb", toString rate, hex message])
-    lanesOf (Keccak.spongeAbsorb Keccak.keccakF rate message) === want
+    lanesOf (Id.run (Keccak.Internal.spongeAbsorb (fun state => pure (Keccak.keccakF state)) rate
+      message.size (Keccak.Internal.laneAt message))) === want
     -- One block absorbed at an offset is the exclusive or of the lanes below the rate.
     let state := stateOf want
     let padded := Keccak.pad rate message
-    let got := Keccak.Internal.absorbBlock rate state padded 0
+    let got := Keccak.Internal.absorbBlock rate state (Keccak.Internal.laneAt padded) 0
     lanesOf got === (List.range 25).map fun i =>
       want[i]! ^^^ (if 8 * i < rate then
         (List.range 8).foldl (fun acc j => acc + (padded[8 * i + j]!).toNat * 256 ^ j) 0 else 0)

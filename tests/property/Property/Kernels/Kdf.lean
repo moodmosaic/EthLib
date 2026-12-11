@@ -46,9 +46,9 @@ def hmac (oracle : Oracle) : Property IO := propertyM do
     classify "the key is longer than a block" (key.size > 64)
     classify "the message is empty" (message.size == 0)
     let want ← oracle.ask ["hmac", hex key, hex message]
-    hex (Hmac.hmac key message) === want
-    hex ⟨(Hmac.hmac32 key message).toArray⟩ === want
-    (Hmac.blockKey key).size === 64
+    hex (Hmac.hmacSha256Bytes key message) === want
+    hex ⟨(Hmac.hmacSha256 key message).toArray⟩ === want
+    (Hmac.blockKey Hmac.SHA256 key).size === 64
 
 /-- HKDF-Expand and HKDF at every class of output length, key length and info. -/
 def hkdf (oracle : Oracle) : Property IO := propertyM do
@@ -98,7 +98,7 @@ def pbkdf2 (oracle : Oracle) : Property IO := propertyM do
       | .emptyOutput => "emptyOutput"
       | .outputTooLong _ => "outputTooLong"
       | .inputTooLong => "inputTooLong"
-    shown name (Pbkdf2.pbkdf2 password salt iterations length) ===
+    shown name (Pbkdf2.pbkdf2Sha256 password salt iterations length) ===
       (← oracle.ask ["pbkdf2", hex password, hex salt, toString iterations, toString length])
 
 /-- The Concatenation KDF at every class of output length, secret and fixed info. -/
@@ -129,7 +129,7 @@ def limits : Property IO := pureIO do
   classify "one past the limit" (d == 2)
   -- The refusal comes before any hashing, so one past the limit answers at once.
   if d == 2 then
-    Pbkdf2.pbkdf2 .empty .empty 1 length === .error (.outputTooLong length)
+    Pbkdf2.pbkdf2Sha256 .empty .empty 1 length === .error (.outputTooLong length)
     ConcatKdf.concatKdf .empty .empty length === .error (.outputTooLong length)
     Scrypt.scrypt .empty .empty 2 1 1 length === .error (.outputTooLong length)
   Pbkdf2.MAX_LENGTH === (2 ^ 32 - 1) * 32
