@@ -98,21 +98,21 @@ def sszEncode (oracle : Oracle) : Property IO := propertyM do
 /-- The decoder accepts what the reference accepts, and reads the same value. -/
 def sszDecode (oracle : Oracle) : Property IO := propertyM do
   let (shape, value) ← forAllWith typedText genTyped
-  let valid := (Ssz.serialize shape value).toOption.getD #[]
-  let input ← forAllWith hex (genNearEncoding shape ⟨valid⟩)
+  let valid := (Ssz.serialize shape value).toOption.getD .empty
+  let input ← forAllWith hex (genNearEncoding shape valid)
   pure do
     -- The generator cuts a valid encoding in parts by itself: they must join to it again.
-    let kinds := partKinds shape ⟨valid⟩
-    ensure (kinds.isEmpty || hex (joinParts kinds (splitParts kinds ⟨valid⟩)) == hex ⟨valid⟩)
+    let kinds := partKinds shape valid
+    ensure (kinds.isEmpty || hex (joinParts kinds (splitParts kinds valid)) == hex valid)
       "the parts of the valid encoding do not join to it"
-    labelOutcome decodeReasons (Ssz.deserialize shape input.data)
-    classify "the encoding of a value, unchanged" (input.data == valid)
+    labelOutcome decodeReasons (Ssz.deserialize shape input)
+    classify "the encoding of a value, unchanged" (input == valid)
     classifyOne "root" constructors (constructorOf shape)
-    ensure (match Ssz.deserialize shape input.data with
+    ensure (match Ssz.deserialize shape input with
       | .error e => (rootReasons shape).contains e.reason
       | .ok _ => true) "a refusal that the parts of the type cannot give"
     let expected ← oracle.ask ["sszdec", typeText shape, hex input]
-    match Ssz.deserialize shape input.data with
+    match Ssz.deserialize shape input with
     | .ok got =>
       annotate s!"EthLib read {valueText got}"
       encodedText shape got === expected

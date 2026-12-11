@@ -241,11 +241,11 @@ def rpcWidths (oracle : Oracle) : Property IO := propertyM do
   let lead ← forAll (Gen.frequency [(8, pure ""), (1, pure "0")])
   pure do
     let json := Lean.Json.str text
-    let fixed := JsonRpc.fixed "x" n json upper
+    let fixed := JsonRpc.fixedBytes "x" n json upper
     classify "fixed: read" fixed.toOption.isSome
     classify "fixed: read with an upper-case digit" (fixed.toOption.isSome && text.toLower != text)
     classify "fixed: an upper-case digit, refused where the pattern has none"
-      (!upper && fixed.toOption.isNone && (JsonRpc.fixed "x" n json true).toOption.isSome)
+      (!upper && fixed.toOption.isNone && (JsonRpc.fixedBytes "x" n json true).toOption.isSome)
     classify "fixed: of no byte" (n == 0)
     classify "fixed: the reader takes upper case" upper
     readText fixed (fun v => hex ⟨v.toArray⟩) ===

@@ -27,8 +27,12 @@ structure Pair where
 instance : SszType Pair :=
   SszType.container ["f0", "f1"] (fun p => (p.first, p.second)) (fun (a, b) => ⟨a, b⟩)
 
-/-- An element type of the rooted sequences, made from a number. -/
-class Element (α : Type) extends SszType α where
+instance : SszType.CountsBounded Pair := ⟨by decide⟩
+
+/-- An element type of the rooted sequences, made from a number.
+
+A rooted sequence has an SSZ type only when its element type bounds its counts. -/
+class Element (α : Type) extends SszType α, SszType.CountsBounded α where
   /-- The element of a number. -/
   make : Nat → α
 
@@ -47,7 +51,7 @@ def elementsText (α : Type) [Element α] (numbers : List Nat) : String :=
 /-- The bytes and the root of a typed value, as the oracle writes them. -/
 def typedEncoded {α : Type} [SszType α] (a : α) : String :=
   match SszType.encode a, SszType.root a with
-  | .ok bytes, .ok root => s!"{hex bytes} {hex ⟨root⟩}"
+  | .ok bytes, .ok root => s!"{hex bytes} {hex root}"
   | .error e, _ => s!"error encode {repr e}"
   | _, .error e => s!"error root {repr e}"
 
@@ -97,12 +101,12 @@ def listModel (bounded : Bool) (limit : Nat) (starts : List Nat := []) :
 
 /-- The list with the elements pushed one by one, or none where the limit refuses one. -/
 def pushAll {switch fork : Fork} {α : Type} [Element α] {limit : Nat}
-    (list : RootedForkList switch fork α limit) :
-    List Nat → Option (RootedForkList switch fork α limit)
+    (list : RootedForkList switch fork α limit none) :
+    List Nat → Option (RootedForkList switch fork α limit none)
   | [] => some list
   | number :: rest =>
     if room : fork < switch → list.data.size < limit then
-      pushAll (list.push (Element.make number) room) rest
+      pushAll (list.push (Element.make number) (withinBound_forkLimit_none room)) rest
     else none
 
 /-- Counts to start a list from: at its limit, or at the end of a run of a progressive spine.
@@ -124,17 +128,18 @@ After each write, the bytes and the root are those the reference gives the model
 The list is also read back from its bytes, which builds its tree afresh: the roots agree. -/
 def listMachine (oracle : Oracle) (switch fork : Fork) (α : Type) [Element α] (limit : Nat)
     (typeOf : String) :
-    StateMachine ListModel ListStep (RootedForkList switch fork α limit) IO where
+    StateMachine ListModel ListStep (RootedForkList switch fork α limit none) IO where
   toModel := listModel (fork < switch) limit (startsOf α (fork < switch) limit)
   initSut s :=
     -- A short start is pushed element by element, and a long one built at once.
     if s.numbers.length ≤ 3 then
-      match pushAll (RootedForkList.ofData #[] (fun _ => Nat.zero_le _)) s.numbers with
+      match pushAll (RootedForkList.ofData #[] (withinBound_zero _)) s.numbers with
       | some list => pure list
       | none => throw (IO.userError "the first elements do not fit")
     else
       let data : Array α := (s.numbers.map Element.make).toArray
-      if fits : fork < switch → data.size ≤ limit then pure (RootedForkList.ofData data fits)
+      if fits : fork < switch → data.size ≤ limit then
+        pure (RootedForkList.ofData data (withinBound_forkLimit_none fits))
       else throw (IO.userError "the first elements do not fit")
   applySut list _ _ step := do
     match step with
@@ -174,7 +179,7 @@ def listMachine (oracle : Oracle) (switch fork : Fork) (α : Type) [Element α] 
     let expected ← oracle.ask ["sszenc", typeOf, elementsText α s.numbers]
     typedEncoded list === expected
     -- The same elements read from their bytes have a tree built from the leaves up.
-    match SszType.encode list >>= SszType.decode (α := RootedForkList switch fork α limit) with
+    match SszType.encode list >>= SszType.decode (α := RootedForkList switch fork α limit none) with
     | .ok fresh => typedEncoded fresh === expected
     | .error e => failWith s!"the bytes of the list do not read back: {repr e}"
 

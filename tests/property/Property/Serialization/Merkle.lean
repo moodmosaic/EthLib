@@ -12,9 +12,10 @@ open Hedgehog Support EthLib.Serialization
 namespace SerializationProperty
 
 open Ssz in
-/-- A path as JSON: a number for a position, a word for a mixed-in word. -/
+/-- A path as JSON: a number for a position, a name for a field, a word for a mixed-in word. -/
 def pathText (path : List PathStep) : String :=
   jsonArray (path.map fun
+    | .field name => quoted name
     | .position index => toString index
     | .length => "\"len\""
     | .activeFields => "\"active\""
@@ -36,10 +37,13 @@ partial def genPath (shape : Desc) : Gen (List PathStep) :=
         pure top),
       (1, Gen.element [0, 31, 32, 255, 256, 257])]
     next child (.position index)
-  let fields (children : List Desc) : Gen (List PathStep) := do
+  -- A field by its name, a name the type lacks, or a position, which spells a name it lacks.
+  let fields (names : List String) (children : List Desc) : Gen (List PathStep) := do
     let index ← Gen.frequency [(6, Gen.nat (.constant 0 (children.length - 1))),
       (1, pure children.length)]
-    next (children.getD index .bool) (.position index)
+    let step ← Gen.frequency [(7, pure (PathStep.field (names.getD index s!"no field {index}"))),
+      (1, pure (.position index))]
+    next (children.getD index .bool) step
   let steps : List (Nat × Gen (List PathStep)) :=
     match shape with
     | .bool | .uint _ => [(1, stray)]
@@ -51,8 +55,9 @@ partial def genPath (shape : Desc) : Gen (List PathStep) :=
     | .vector child length => [(6, element child (some length))]
     | .list child limit => [(4, element child (some limit)), (2, word .length)]
     | .progressiveList child _ => [(4, element child none), (2, word .length)]
-    | .container _ children => [(6, fields children)]
-    | .progressiveContainer _ _ children => [(4, fields children), (2, word .activeFields)]
+    | .container names children => [(6, fields names children)]
+    | .progressiveContainer _ names children =>
+      [(4, fields names children), (2, word .activeFields)]
     | .compatibleUnion selectors options => [
         (4, do
           let slot ← Gen.nat (.constant 0 (options.length - 1))
@@ -72,7 +77,7 @@ partial def pathKinds (shape : Desc) : List PathStep → List String
   | [] => []
   | step :: rest =>
     let here := match step with
-      | .position _ => s!"an element of {constructorOf shape}"
+      | .position _ | .field _ => s!"an element of {constructorOf shape}"
       | _ => s!"the word of {constructorOf shape}"
     match shape.resolveStep step with
     | .ok (_, some child) => here :: pathKinds child rest
@@ -144,7 +149,7 @@ def nodeAtGindex (oracle : Oracle) : Property IO := propertyM do
     labelNode shape value index
     let expected ← oracle.ask ["ssznode", typeText shape, valueText value, toString index]
     match Ssz.nodeRoot shape value index with
-    | .ok node => hex ⟨node⟩ === expected
+    | .ok node => hex node === expected
     | .error e =>
       annotate s!"the specification: {expected}"
       refusal e === faultOf expected
@@ -164,7 +169,7 @@ def proofVerifies : Property IO := pureIO do
     classifyOne "walk" ["the mixed-in word", "on or under a spine", "inside the tree of the root",
       "under a leaf of the tree of the root"] (walkClass shape value index)
     (Ssz.verifyMerkleProof leaf proof index root).toOption === some true
-    let other := leaf.modify 0 (· + 1)
+    let other : ByteArray := ⟨leaf.data.modify 0 (· + 1)⟩
     (Ssz.verifyMerkleProof other proof index root).toOption === some false
   | .ok _, _, _ => label "the root, which has no proof: nothing checked"
   | _, _, _ => label "no node at the index: nothing checked"
@@ -217,12 +222,12 @@ def helperIndices (oracle : Oracle) : Property IO := propertyM do
       refusal e === faultOf cited
 
 /-- Nodes of 32 bytes, as one run of bytes. -/
-def genNodes (count : Nat) : Gen (List (Array UInt8)) :=
-  Gen.list (.singleton count) ((·.data) <$> genBytesN 32)
+def genNodes (count : Nat) : Gen (List ByteArray) :=
+  Gen.list (.singleton count) (genBytesN 32)
 
 /-- Nodes as the oracle reads them. -/
-def nodesText (nodes : List (Array UInt8)) : String :=
-  hex ⟨nodes.foldl (· ++ ·) #[]⟩
+def nodesText (nodes : List ByteArray) : String :=
+  hex (nodes.foldl (· ++ ·) .empty)
 
 /-- The root of a multiproof is the one that both specifications rebuild. -/
 def multiproofRoot (oracle : Oracle) : Property IO := propertyM do
@@ -240,7 +245,7 @@ def multiproofRoot (oracle : Oracle) : Property IO := propertyM do
     let expected ← oracle.ask ["multiroot", nodesText leaves, nodesText proof, toString indices]
     expected === (← oracle.ask ["specroot", nodesText leaves, nodesText proof, toString indices])
     match Ssz.calculateMultiMerkleRoot leaves proof indices with
-    | .ok root => hex ⟨root⟩ === expected
+    | .ok root => hex root === expected
     | .error e => failWith s!"EthLib refused: {repr e}"
 
 /-- A request for a root, well formed or not, is answered or refused as the specification does. -/
@@ -257,24 +262,24 @@ def proofRequests (oracle : Oracle) : Property IO := propertyM do
   let helpers := (Ssz.getHelperIndices indices).toOption.getD [] |>.length
   let shared ← forAllWith nodesText (genNodes (helpers + off - 1))
   pure do
-    let text (result : Except Ssz.Err (Array UInt8)) : String :=
+    let text (result : Except Ssz.Err ByteArray) : String :=
       match result with
-      | .ok root => hex ⟨root⟩
+      | .ok root => hex root
       | .error e => refusal e
     labelOutcome ["NOT_A_GINDEX", "ROOT_HAS_NO_BRANCH", "BRANCH_LENGTH"]
-      (Ssz.calculateMerkleRoot (leaves.headD #[]) proof index) "one index"
+      (Ssz.calculateMerkleRoot (leaves.headD .empty) proof index) "one index"
     labelOutcome (helperReasons ++ ["LEAF_COUNT", "PROOF_LENGTH"])
       (Ssz.calculateMultiMerkleRoot many shared indices) "several indices"
     let cited ← oracle.ask ["specroot", nodesText leaves, nodesText proof, toString index]
-    let got := text (Ssz.calculateMerkleRoot (leaves.headD #[]) proof index)
+    let got := text (Ssz.calculateMerkleRoot (leaves.headD .empty) proof index)
     got === (if cited.startsWith "error" then faultOf cited else cited)
     let cited ← oracle.ask ["specroot", nodesText many, nodesText shared, toString indices]
     let got := text (Ssz.calculateMultiMerkleRoot many shared indices)
     got === (if cited.startsWith "error" then faultOf cited else cited)
 
 /-- A node as a vector of 32 bytes. -/
-def chunkOf (node : Array UInt8) : Vector UInt8 32 :=
-  Vector.ofFn fun i => node.getD i.val 0
+def chunkOf (node : ByteArray) : Vector UInt8 32 :=
+  Vector.ofFn fun i => node.data.getD i.val 0
 
 /-- A branch by depth and index climbs to the root of `is_valid_merkle_branch`. -/
 def branchByDepth (oracle : Oracle) : Property IO := propertyM do
@@ -285,13 +290,13 @@ def branchByDepth (oracle : Oracle) : Property IO := propertyM do
   let branch ← forAllWith nodesText (genNodes depth)
   let wrong ← forAll Gen.bool
   pure do
-    let leaf := chunkOf (leaf.headD #[])
+    let leaf := chunkOf (leaf.headD .empty)
     let nodes := branch.map chunkOf
-    let rootText ← oracle.ask ["branchroot", nodesText [leaf.toArray], nodesText branch,
+    let rootText ← oracle.ask ["branchroot", nodesText [⟨leaf.toArray⟩], nodesText branch,
       toString depth, toString index]
-    let root := chunkOf ((unhex? rootText).getD .empty).data
+    let root := chunkOf ((unhex? rootText).getD .empty)
     let root := if wrong then root.set 31 (root[31] + 1) else root
-    let expected ← oracle.ask ["branch", nodesText [leaf.toArray], nodesText branch,
+    let expected ← oracle.ask ["branch", nodesText [⟨leaf.toArray⟩], nodesText branch,
       toString depth, toString index, hex ⟨root.toArray⟩]
     classifyOne "depth" ["0", "1", "2 to 8", "9 or more"]
       (if depth ≤ 1 then toString depth else if depth ≤ 8 then "2 to 8" else "9 or more")
@@ -432,7 +437,7 @@ def sizeBounds (oracle : Oracle) : Property IO := propertyM do
     match shape.maxSize with
     | some most =>
       s!"{shape.minSize} {most}" === expected
-      let size := (Ssz.serialize shape value).toOption.getD #[] |>.size
+      let size := (Ssz.serialize shape value).toOption.getD .empty |>.size
       ensure (shape.minSize ≤ size && size ≤ most)
         s!"an encoding of {size} bytes is out of bounds"
     | none => (expected.splitOn " ").headD "" === toString shape.minSize
