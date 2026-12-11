@@ -47,7 +47,7 @@ def eraChain (start before : Nat) (parts : List (Nat × Item × Item)) (fault : 
       let total := total + difficulty
       let written := total + (if here ∧ fault = "total" then 1 else 0)
       ⟨header, body, receipts, written⟩ ::
-        go (i + 1) total ((headerHash header).toOption.getD parent) rest
+        go (i + 1) total (headerHash (encoded header)) rest
   go 0 (if start = 0 then 0 else before) (Vector.replicate 32 0x77) parts
 
 /-- The blocks in the text form of the oracle. -/

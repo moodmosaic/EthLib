@@ -167,8 +167,10 @@ class View:
         return self.by_number(int(name))
 
     def next_fork(self, block):
-        """The fork of the child of a block, one second after it, never before its own."""
-        fork = self.active(block.number + 1, block.time + 1)
+        """The fork of the child of a block, at its own time, never before its own."""
+        # `fee_market.yaml`: the entries of the next block can be derived from the newest block.
+        # Its time is not known, so the child is read at the time of the block, as go-ethereum does.
+        fork = self.active(block.number + 1, block.time)
         if fork is None or not since(fork, block.fork):
             return block.fork
         return fork
@@ -204,7 +206,7 @@ class View:
         fork = self.next_fork(block)
         if not since(fork, "dencun") or not since(block.fork, "london"):
             return 0
-        target, most, fraction = self.schedule(fork, block.number + 1, block.time + 1)
+        target, most, fraction = self.schedule(fork, block.number + 1, block.time)
         excess, used = (block.excess, block.blob_used) if since(block.fork, "dencun") else (0, 0)
         target_gas = target * GAS_PER_BLOB
         if excess + used < target_gas:
