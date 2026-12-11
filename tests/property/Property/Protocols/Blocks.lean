@@ -29,7 +29,7 @@ def engineDigest (request : NewPayloadRequest preset fork) : Except Err ByteArra
   let root ← SszType.hashTreeRoot request.executionPayload
   let deneb : ByteArray :=
     if h : .dencun ≤ fork then
-      (request.versionedHashes h).data.foldl (fun acc hash => acc ++ ⟨hash.toArray⟩)
+      (request.versionedHashes h).data.foldl (fun acc hash => acc ++ ⟨hash.bytes.toArray⟩)
         ByteArray.empty ++ ⟨(request.parentBeaconBlockRoot h).toArray⟩
     else ByteArray.empty
   let lists ← request.requestsList
