@@ -1,4 +1,5 @@
 # The references of oracle/engine.py, beside those of requirements.txt.
+# eth-account runs on what requirements-execution.txt lists.
 PyJWT==2.15.1
 pycryptodome==4.5.0
 rlp==5.0.0
