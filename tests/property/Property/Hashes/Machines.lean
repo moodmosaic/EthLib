@@ -191,7 +191,7 @@ instance : Command Next Drbg Oracle IO where
     let (candidate, next) := Rfc6979.nonceNext state
     let value ← oracle.ask ["rfc_next", hex s.key, hex s.value]
     Drbg.agree next (hex s.key) value
-    hexv (Base.uintToBytes 32 candidate) === hex ⟨(unhex? value).getD .empty |>.data.reverse⟩
+    hexv (Base.ByteOrder.toLE 32 candidate) === hex ⟨(unhex? value).getD .empty |>.data.reverse⟩
     classify "a candidate drawn" true
     classify "a candidate drawn after a rejection" (s.rejects > 0)
     classify "two candidates drawn with no rejection between" (s.draws > 0)
@@ -251,7 +251,7 @@ structure Session where
   deriving Inhabited
 
 /-- The nonce of a packet number: 12 bytes, the least significant first. -/
-def Session.nonce (s : Session) : ByteArray := unvec (Base.uintToBytes 12 s.number)
+def Session.nonce (s : Session) : ByteArray := unvec (Base.ByteOrder.toLE 12 s.number)
 
 /-- Count a seal under the classes of the session it is made in. -/
 def Session.labelSeal (s : Session) : TestT IO Unit := do

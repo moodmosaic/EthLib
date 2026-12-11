@@ -12,6 +12,11 @@ lake exe hashes-property 1000 slow   # Also the ERC-2335 vectors, the cache of e
 
 No property found a place where EthLib deviates from its source.
 Three behaviours outside the documented preconditions are recorded below as OPEN or as notes.
+The driver was last run on upstream master of 2026-12-11, at 100 cases.
+48 properties pass and the 2 that fail by design fail, with the exit code 0 in 9 seconds.
+The tables name EthLib's definitions as that tree does.
+One row changed with a rename: SHA-256 and RIPEMD-160 now share `Padding.paddingZeros`.
+The row of the paddings compares it with the arithmetic at the blocks of SHA-256 and, new, of SHA-512.
 The first two sections are the first round's; "Round 3: the coverage audit" below says what its generators reached and what changed since.
 
 ## What was tested
@@ -29,12 +34,12 @@ Round 3 changed four rows, and each says how.
 | RIPEMD-160 | `Hash.ripemd160` | pycryptodome, and hashlib where OpenSSL has it | 1000 |
 | CRC-32 and CRC-32C | `Crc32.crc32`, `Crc32c.crc32c`, both `digest` | zlib, crc32c | 1000 |
 | BLAKE2b F | `Blake2b.compress`, rounds 0 to 200 | RFC 7693 §3.2 transcribed, checked against hashlib at start | 1000 |
-| HMAC-SHA-256 | `Hmac.hmac`, `hmac32` | hmac | 1000 |
+| HMAC-SHA-256 | `Hmac.hmacSha256Bytes`, `hmacSha256` | hmac | 1000 |
 | HKDF-Expand | `Hkdf.expand` | RFC 5869 §2.3 transcribed, cross-checked with `cryptography` | 1000 |
 | HKDF | `Hkdf.hkdf`, `extract` | the same | 1000 |
 | TLS 1.3 HKDF-Expand-Label | `Tls13.expandLabel`, `hkdfLabel` | RFC 8446 §7.1 transcribed | 1000 |
 | Concatenation KDF | `ConcatKdf.concatKdf` | `cryptography` | 1000 |
-| PBKDF2 | `Pbkdf2.pbkdf2` | hashlib | 1000 |
+| PBKDF2 | `Pbkdf2.pbkdf2Sha256` | hashlib | 1000 |
 | scrypt steps | `Scrypt.salsa208`, `blockMix`, `romix` | RFC 7914 §§3 to 5 transcribed, checked against hashlib at start | 1000 |
 | scrypt | `Scrypt.scrypt`, N up to 32, r and p up to 3 | hashlib, and the rules of RFC 7914 §2 | 1000 |
 | AES block | `Aes.ciph`, `ciphInv`, 128 and 256 bits; since round 3 also 192 bits by the general cipher | `cryptography` | 1000 |
@@ -54,19 +59,19 @@ Round 3 changed four rows, and each says how.
 | Ethash seed | `Ethash.seed`, epochs up to 60 | the specification | 100 |
 | Ethash cache, item and proof of work | `initialCache`, `cacheRound`, `datasetItem`, `hashimotoLight`, caches of 1 to 40 items | the specification | 250 |
 | Merkle tree | `root`, `node`, `path`, `climb` | a list of levels with a symbolic hash | 1000 |
-| Merkle multiproof | `helpers`, `verify` | the same model, and the definition of a helper | 1000 |
-| paddings as arithmetic | `lengthBytes`, `paddingZeros`, `Keccak.padding`, `paddingByte`, `blockCount`, sizes to `2^70` | FIPS 180-4 §5.1.1, RFC 1320 §3, FIPS 202 §5.1 on `Nat` | 1000 |
+| Merkle multiproof | `helpers`, `multiproofRoot` | the same model, and the definition of a helper | 1000 |
+| paddings as arithmetic | `lengthBytes`, `Padding.paddingZeros` at the blocks of SHA-256 and of SHA-512, `Keccak.padding`, `paddingByte`, `blockCount`, sizes to `2^70` | FIPS 180-4 §5.1.1 and §5.1.2, RFC 1320 §3, FIPS 202 §5.1 on `Nat` | 1000 |
 | padded messages | `Sha256.pad`, `Ripemd160.pad`, `Keccak.pad`, `Keystore.shaBlocks` | the same | 1000 |
 | scrypt cost bound | `Scrypt.validCost` | RFC 7914 §2 on `Nat` | 1000 |
 | ChaCha20-Poly1305 length limits | `checkLengths` | RFC 8439 §2.8 | 1000 |
 | AES-192 by the general cipher (replaced in round 3 by the general cipher at any `Nk` and `Nr`) | `keyExpansion 6 12`, `cipher`, `invCipher` | `cryptography` | 1000 |
-| key derivations past 255 and 65535 blocks | `pbkdf2`, `concatKdf`, outputs to 2 MiB | hashlib, `cryptography` | 20 |
+| key derivations past 255 and 65535 blocks | `pbkdf2Sha256`, `concatKdf`, outputs to 2 MiB | hashlib, `cryptography` | 20 |
 | machine: incremental Keccak-256 | `Keccak.Hasher` | pycryptodome | 1000 sequences of 1 to 30 |
 | machine: AES-CTR stream | `Aes.ctr`, `Aes.inc` | the CTR reference | 1000 sequences of 1 to 20 |
 | scenario: RFC 6979 generator | `nonceSeed`, `nonceNext`, `nonceReject` | the RFC 6979 reference | 1 in order, 1000 madhouse |
 | scenario: AEAD session | `Gcm.encrypt`, `Gcm.decrypt`, ChaCha20-Poly1305 | both libraries | 1 in order, 1000 madhouse |
-| a multiproof does not bind every value given (since round 3 stated the other way, and failing by design) | `Merkle.verify` | pinned behaviour | 1000 |
-| a keystore number is read by its text (since round 3 stated the other way, and failing by design) | `Keystore.number` | pinned behaviour | 1 |
+| a multiproof does not bind every value given (since round 3 stated the other way, and failing by design) | `Merkle.multiproofRoot` | pinned behaviour | 1000 |
+| a keystore number is read by its text (since round 3 stated the other way, and failing by design) | `Keystore.readNat` | pinned behaviour | 1 |
 | ERC-2335 test vectors (slow) | `Keystore.decrypt`, scrypt N = 262144 and PBKDF2 c = 262144 | the secret of the ERC | 1 |
 | Ethash epoch 0 (slow) | `Ethash.cache 0`, 262139 items, `hashimotoLight` | the specification | 1 |
 
@@ -86,7 +91,7 @@ No BUG and no DOC finding.
 
 ### OPEN: a keystore version is read by its JSON text
 
-`Keystore.number` (`EthLib/Cryptography/Keystore.lean`, the `number` definition) reads a field with `Json.getNat?`.
+`Keystore.readNat` (`EthLib/Cryptography/Keystore.lean`) reads a field with `Json.getNat?`.
 `"version": 4e0` is read as 4 and the keystore opens.
 `"version": 4.0` is refused, and so is `40e-1`.
 All three are the integer 4.
@@ -96,9 +101,9 @@ The same reader takes `dklen`, `c`, `n`, `r` and `p`.
 What would decide it: the draft that the ERC intends, or the behaviour of the client keystores.
 `HEDGEHOG_ONLY="keystore number" lake exe hashes-property` shows it under "a keystore number is read by its value", which fails by design.
 
-### Note: a multiproof binds values only under the preconditions of `verify_binding`
+### Note: a multiproof binds values only under the preconditions of `multiproofRoot_binding`
 
-`Merkle.verify` (`EthLib/Cryptography/Merkle/Multiproof.lean`) takes an opened node as it is.
+`Merkle.multiproofRoot` (`EthLib/Cryptography/Merkle/Multiproof.lean`) takes an opened node as it is.
 So it rebuilds the true root with a bogus value in four cases:
 
 - A value opened below another opened node: `opened = [(1, 0), (0, 0)]`, `values = [X_{1,0}, "bogus"]`.
@@ -418,7 +423,7 @@ Each general function of this area, its parameters and case splits, and where ea
 | `Ethash.cacheSize`, `datasetSize`, `epoch` | every epoch from 0 to 2047, at its first block and at its last | Ethash sizes of every epoch to 2047 (new) | the Ethash specification written from the text |
 | `Ethash.primeSize x unit`, `isPrime` | units 1, 64, 128; primes, squares of primes, 0 and 1 | Ethash primality and size search | trial division on `Nat` |
 | `initialCache n`, `cacheRound`, `datasetItem`, `hashimotoLight size` | 1 to 40 items; any index of 32 bits; 1 to 200 pairs, with and without a remainder | Ethash cache, item and proof of work | the specification |
-| `Merkle.root`, `node`, `path`, `climb`, `helpers`, `verify` | heights 0 to 6; one node, the root, every leaf, siblings, nodes of several levels, in any order | Merkle tree; Merkle multiproof | a list of levels with a symbolic hash |
+| `Merkle.root`, `node`, `path`, `climb`, `helpers`, `multiproofRoot` | heights 0 to 6; one node, the root, every leaf, siblings, nodes of several levels, in any order | Merkle tree; Merkle multiproof | a list of levels with a symbolic hash |
 | `Sha256.hash`, `Ripemd160.hash` | each length class; 1,000 to 5,000 bytes; `2^29` bytes in the slow group | SHA-256; RIPEMD-160; SHA-256 and RIPEMD-160 of 2^29 bytes (new, slow) | hashlib, pycryptodome |
 
 Four results of the new properties are worth a line each.
@@ -458,7 +463,7 @@ Notes:
   EthLib's `shortKey` is the stricter reading, its text says so, and the reference here takes the same rule.
 - The reference now refuses a `description` or a `pubkey` that is not a string, as the schema of the ERC types them, and an IV that is not 16 bytes.
   EthLib did so already.
-- The two behaviours outside a documented precondition are unchanged: the multiproof binds under the preconditions of `verify_binding` only, and a keystore number is read by its JSON text.
+- The two behaviours outside a documented precondition are unchanged: the multiproof binds under the preconditions of `multiproofRoot_binding` only, and a keystore number is read by its JSON text.
 
 HARNESS, each fixed:
 
