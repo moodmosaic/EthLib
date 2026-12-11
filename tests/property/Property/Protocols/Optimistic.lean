@@ -24,7 +24,9 @@ They must also agree on the latest verified ancestor of every block, and on the 
 
 The scenario runs from Bellatrix to Fulu.
 
-From Gloas the guide has no text, and EthLib reads it there by a choice of its own.
+From Gloas the guide keeps the optimistic payloads by block hash, and reads a fork choice node.
+
+This scenario builds neither, so it does not run there.
 -/
 
 open Hedgehog Support EthLib EthLib.Base EthLib.Consensus EthLib.Serialization.Ssz
@@ -80,7 +82,7 @@ def view {fork : Fork} (sut : Sut fork) : String :=
   let heldSorted := (held.toArray.qsort fun a b => rootHex a < rootHex b).toList
   let ancestors := heldSorted.map fun root =>
     match sut.optimistic.latestVerifiedAncestor ⟨root, .pending⟩ with
-    | .ok found => s!"{rootHex8 root}:{rootHex8 found}"
+    | .ok found => s!"{rootHex8 root}:{rootHex8 found.root}"
     | .error _ => s!"{rootHex8 root}:e"
   let head := sut.optimistic.head.root
   let optimistic := match sut.optimistic.isHeadOptimistic with

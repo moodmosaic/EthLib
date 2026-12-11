@@ -57,7 +57,7 @@ def betweenOf (forks : List (String × Fork)) : List (String × Fork) :=
 
 /-- The signature that the stand-in takes as valid: the hash of the keys and the message. -/
 def fakeSignature (pubkeys : Array Cryptography.Bls.BLSPubkey) (message : ByteArray) : ByteArray :=
-  let keys := pubkeys.foldl (fun acc key => acc ++ ⟨key.toArray⟩) ByteArray.empty
+  let keys := pubkeys.foldl (fun acc key => acc ++ ⟨key.bytes.toArray⟩) ByteArray.empty
   Cryptography.Hash.sha256 (keys ++ message) ++ ⟨Array.replicate 64 0⟩
 
 /-- Signature checks that need no pairing and still depend on every key and on the message. -/
@@ -414,11 +414,18 @@ def Outcome.ofValue {ε α : Type} [Repr ε] (show_ : α → String) :
 /-- The outcome of a call that the fork does not have: the driver must not have asked. -/
 def Outcome.absent : Outcome preset fork := .broken "the fork has no such call"
 
-/-- Read the argument that the oracle built, and go on with it. -/
+/-- Read the argument that the oracle built, and go on with it.
+
+From Gloas a list keeps its limit in its type, so EthLib refuses a longer one when it reads it.
+
+The pinned consensus-specs reads such a list, and refuses it later by a count of its own. -/
 def withArgument (α : Type) [SszType α] (bytes : ByteArray)
     (next : α → Outcome preset fork) : Outcome preset fork :=
   match SszType.deserialize α bytes with
   | .ok a => next a
+  | .error (.overLimit limit actual) =>
+    if .glamsterdam ≤ fork then .refused s!"a list of {actual} elements, past its limit of {limit}"
+    else .broken s!"EthLib does not read the argument of the reference: over the limit {limit}"
   | .error e => .broken s!"EthLib does not read the argument of the reference: {repr e}"
 
 /-- A number of an argument word, where `c+n` and `c-n` are epochs around the current one. -/

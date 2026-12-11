@@ -14,6 +14,8 @@ import Property.Protocols.Pure
     lake exe protocols-property 1000
     HEDGEHOG_ONLY=process_slashings lake exe protocols-property 1000
     PROTOCOLS_GROUP=epoch lake exe protocols-property 1000   # One group.
+
+The group `findings` holds the properties that must fail, see `findings/protocols.md`.
 -/
 
 open Hedgehog Support ProtocolsProperty
@@ -93,10 +95,26 @@ def main (args : List String) : IO UInt32 := do
     ("pure", pureProperties oracle cases),
     ("lists", [("the store of inclusion lists follows consensus-specs (madhouse)",
       (ListsProperty.madhouse oracle long).withTests cases)])]
+  -- EthLib leaves the pinned consensus-specs on purpose in three places.
+  --
+  -- There the other groups compare with a reference that was given EthLib's choice.
+  --
+  -- These properties compare with the pinned function as it is, so each must fail.
+  let pinned (index : Nat) : Property IO :=
+    (callProperty oracle worlds "standin" standIn pinnedDuties index
+      (filled genBlockState)).withTests (max cases 300)
+  -- About one list of typed requests in eighty passes a limit, so that property runs longer.
+  let groups := groups ++ [
+    ("findings", [
+      ("compute_subnets_for_sync_committee is the pinned function, at any slot", pinned 0),
+      ("get_validators_custody_requirement is the pinned function, at any index", pinned 1),
+      ("the requests of a list of typed requests are those of the pinned function",
+        (requestsDecode oracle (pinned := true)).withTests (max cases 1000))])]
   let mut ok := true
   for (name, properties) in groups do
     if only.all (·.contains name) then
-      ok := (← checkGroup s!"protocols: {name}" properties selection) && ok
+      let mustFail := name == "findings"
+      ok := (← checkGroup s!"protocols: {name}" properties selection mustFail) && ok
       -- With `ORACLE_REASONS=1` the oracle prints where the reference refused, to tune a generator.
       if (← IO.getEnv "ORACLE_REASONS").isSome then
         oracle.stdin.putStrLn "stats"
