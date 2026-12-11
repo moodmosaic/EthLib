@@ -2,6 +2,7 @@ import Hedgehog
 import Support
 import EthLib.Execution.Transactions
 import EthLib.Execution.Blocks
+import EthLib.Base.ChainConfig
 import Property.Evm.Program
 
 /-!
@@ -353,10 +354,11 @@ def TxSpec.unsigned (t : TxSpec) : Transaction :=
   | 3 => .blob {
       chainId := 1, nonce := u t.nonce, maxPriorityFeePerGas := u t.priorityFee,
       maxFeePerGas := u t.maxFee, gas := u t.gas, to, value := u t.value, data := t.data,
-      accessList, maxFeePerBlobGas := u t.blobFee, blobVersionedHashes := t.blobs.map word32,
+      accessList, maxFeePerBlobGas := u t.blobFee,
+      blobVersionedHashes := t.blobs.map fun b => ⟨word32 b⟩,
       yParity := 0, r := 0, s := 0 }
   | _ => .setCode {
-      chainId := 1, nonce := u t.nonce, maxPriorityFeePerGas := u t.priorityFee,
+      chainId := 1, nonce := t.nonce.toUInt64, maxPriorityFeePerGas := u t.priorityFee,
       maxFeePerGas := u t.maxFee, gas := u t.gas, to, value := u t.value, data := t.data,
       accessList, yParity := 0, r := 0, s := 0,
       authorizations := t.auths.map fun a => ⟨u a.chain, a.address, a.nonce.toUInt64, 0, 0, 0⟩ }
@@ -395,9 +397,9 @@ def referenceSchedule (name : String) : Schedule :=
 /-- The blob schedule of EthLib with three numbers, or the one of a fork for numbers it refuses. -/
 def scheduleAt (fork : Fork) (h : .dencun ≤ fork) : Option Schedule → BlobSchedule
   | some (target, most, fraction) =>
-    if ok : target ≤ most ∧ 0 < most ∧ 0 < fraction then
-      ⟨target, most, fraction, ok.1, ok.2.1, ok.2.2⟩
-    else Fees.BlobBaseFee.blobSchedule fork h
+    match BlobSchedule.ofNat target most fraction with
+    | .ok schedule => schedule
+    | .error _ => Fees.BlobBaseFee.blobSchedule fork h
   | none => Fees.BlobBaseFee.blobSchedule fork h
 
 /-- The block of one transaction, in the fields of the oracle. -/
@@ -450,7 +452,7 @@ def blobPrice (fork : Fork) (excess : Nat) (schedule : Option Schedule := none) 
 
 /-- The most blobs of a block at a fork, or 6 before Dencun. -/
 def maxBlobs (fork : Fork) (schedule : Option Schedule := none) : Nat :=
-  if h : .dencun ≤ fork then (scheduleAt fork h schedule).max else 6
+  if h : .dencun ≤ fork then (scheduleAt fork h schedule).max.toNat else 6
 
 /-- A fork of EthLib beside a fork of the reference, with the blob schedule that joins them.
 

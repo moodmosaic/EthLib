@@ -423,10 +423,12 @@ def genCase (setup : Setup) (only : Option (Fork × String) := none) : Gen TxCas
   let collision ← if action.to.isNone then Gen.frequency [(5, pure []),
       (1, pure [(⟨created, 1, 0, .empty, []⟩ : PreAccount)]),
       (1, pure [⟨created, 0, 0, bytesOf [0x00], []⟩]),
-      -- Storage alone: EIP-7610 refuses the creation, and EIP-8037 does not.
+      -- Storage alone: EIP-7610 refuses the creation, and no fork activates that EIP.
       --
-      -- EthLib follows EIP-7610 at every fork, and says so, so Glamsterdam leaves the case out.
-      (if f ≥ .glamsterdam then 0 else 1, pure [⟨created, 0, 0, .empty, [(1, 1)]⟩]),
+      -- EthLib and the pinned revision of the reference let it run, at every fork.
+      --
+      -- The release still refuses it, so only Glamsterdam, which runs the pinned revision, has it.
+      (if f ≥ .glamsterdam then 1 else 0, pure [⟨created, 0, 0, .empty, [(1, 1)]⟩]),
       (1, pure [⟨created, 0, 9, .empty, []⟩])]
     else pure []
   let empty ← Gen.frequency [(2, pure []),
@@ -511,8 +513,8 @@ def refusalReason (setup : Setup) : Property IO := propertyM do
       label reason
       got.detail === reason
 
-/-- A creation by a transaction at an address that holds storage alone, at Glamsterdam. -/
-def genStorageOnlyCreation (setup : Setup) : Gen TxCase := do
+/-- A creation by a transaction at an address that holds storage alone, at a fork. -/
+def genStorageOnlyCreation (setup : Setup) (fork : Fork × String) : Gen TxCase := do
   let gas ← Gen.nat (.linear 324000 1000000)
   let value ← Gen.element [0, 7]
   let sender := setup.key 0
@@ -522,18 +524,33 @@ def genStorageOnlyCreation (setup : Setup) : Gen TxCase := do
     [⟨sender, 0, 10 ^ 18, .empty, []⟩, ⟨created, 0, 0, .empty, [(1, 1)]⟩]
   let env : EnvSpec :=
     ⟨1000, 1700000000, 30000000, 7, addressOf 0xba 0x5e, 0x20000, 0x11, 0, 0, 0, none⟩
-  pure ⟨(.glamsterdam, "amsterdam"), env, accounts, tx, "create over storage", .none, "absent"⟩
+  pure ⟨fork, env, accounts, tx, "create over storage", .none, "absent"⟩
 
 /-- A creation at an address with storage alone ends as in the branch of the reference.
 
-It does not, and EthLib says why in `Evm/Call/Create.lean`: it follows EIP-7610 at every fork.
+Both let it run, and the new account has no storage.
 
-EIP-8037 and the branch let such a creation run at Glamsterdam.
+No fork activates EIP-7610, which refuses it.
 
-So this is a difference that the maintainers wrote down, and it is kept failing to stay in view. -/
+EthLib followed EIP-7610 at every fork until its pull request #4982, and this property failed. -/
 def storageOnlyCreation (setup : Setup) : Property IO := propertyM do
-  let c ← forAllWith TxCase.show (genStorageOnlyCreation setup)
+  let c ← forAllWith TxCase.show (genStorageOnlyCreation setup (.glamsterdam, "amsterdam"))
   pure do
     let _ ← checkCase (setup.glamsterdam.getD setup.oracle) c
+
+/-- A creation at an address with storage alone ends as in the release of the reference.
+
+It does not: the release still refuses it, by the check of EIP-7610.
+
+The revision of the reference that EthLib pins dropped that check at every fork, and so did EthLib.
+
+No release holds that revision, so this is a difference of the release.
+
+It is kept failing to stay in view. -/
+def storageOnlyCreationRelease (setup : Setup) : Property IO := propertyM do
+  let fork ← forAllWith (·.2) genFork
+  let c ← forAllWith TxCase.show (genStorageOnlyCreation setup fork)
+  pure do
+    let _ ← checkCase setup.oracle c
 
 end TransitionProperty
