@@ -50,18 +50,17 @@ def sszUintWidths (oracle : Oracle) : Property IO := propertyM do
     uintFits width n === fits
     match serialize shape (.uint n), hashTreeRoot shape (.uint n) with
     | .ok bytes, .ok root =>
-      s!"{hex ⟨bytes⟩} {hex ⟨root⟩}" === expected
-      hex ⟨uintBytes width n⟩ === hex ⟨bytes⟩
+      s!"{hex bytes} {hex root}" === expected
+      hex (uintBytes width n) === hex bytes
       (deserialize shape bytes).toOption.map valueText === some (valueText (.uint n))
       ensure (deserialize shape (bytes.push 0)).toOption.isNone "a byte too many was read"
-      ensure (width == 0 || (deserialize shape bytes.pop).toOption.isNone) "a byte too few"
+      ensure (width == 0 || (deserialize shape ⟨bytes.data.pop⟩).toOption.isNone) "a byte too few"
       -- The reader of an integer inside other bytes.
-      readUint (front.data ++ bytes) front.size width === n
-      readUintBytes (front ++ ⟨bytes⟩) front.size width === n
+      readUint (front ++ bytes) front.size width === n
       -- The typed writer and reader.
-      (SszType.encodeUint width n).toOption.map hex === some (hex ⟨bytes⟩)
-      (SszType.decodeUint width id ⟨bytes⟩).toOption === some n
-      ensure (SszType.decodeUint width id ⟨bytes.push 0⟩).toOption.isNone "the typed reader"
+      (SszType.encodeUint width n).toOption.map hex === some (hex bytes)
+      (SszType.decodeUint width id bytes).toOption === some n
+      ensure (SszType.decodeUint width id (bytes.push 0)).toOption.isNone "the typed reader"
       (SszType.ofUint width id (.uint n)).toOption === some n
     | .error e, _ =>
       expected === "error"
@@ -99,11 +98,7 @@ def sszSlots : Property Id := property do
     else (at' + width, none, slots ++ [
       if field.isFixed then s!"inline {hex (data.extract at' (at' + width))}"
       else s!"body {readOffset data at'}"])) (position, none, [])
-  let shown (slot : Slot) : String :=
-    match slot with
-    | .inline bytes => s!"inline {hex ⟨bytes⟩}"
-    | .body start => s!"body {start}"
-  let showTyped (slot : ByteSlot) : String :=
+  let shown (slot : FixedPartSlot) : String :=
     match slot with
     | .inline bytes => s!"inline {hex bytes}"
     | .body start => s!"body {start}"
@@ -111,12 +106,8 @@ def sszSlots : Property Id := property do
   classify "the bytes end inside the fixed part: TRUNCATED" walk.2.1.isSome
   classify "from a position past the start" (position > 0)
   classify "a field of variable size" (fields.any (!·.isFixed))
-  match readSlots fields data.data position with
+  match readSlots fields data position with
   | .ok (slots, ending) => (slots.map shown, ending, none) === (walk.2.2, walk.1, walk.2.1)
-  | .error (.truncated needed available) => some (needed, available) === walk.2.1
-  | .error e => failWith s!"another error: {repr e}"
-  match readByteSlots fields data position with
-  | .ok (slots, ending) => (slots.map showTyped, ending, none) === (walk.2.2, walk.1, walk.2.1)
   | .error (.truncated needed available) => some (needed, available) === walk.2.1
   | .error e => failWith s!"another error: {repr e}"
   -- The budget of a struct: its width exactly when fixed, else at least its fixed part.
@@ -156,10 +147,11 @@ partial def genNearValue (depth : Nat) (shape : Desc) (value : Value) : Gen (Val
     match shape, value with
     | .uint width, _ => plain (Value.uint <$> Gen.element [2 ^ (8 * width), 2 ^ (8 * width) - 1,
         2 ^ (8 * width) + 5])
-    | .byteVector _, .bytes data => plain (Gen.element [.bytes (data.push 0), .bytes data.pop])
+    | .byteVector _, .bytes data =>
+      plain (Gen.element [.bytes (data.push 0), .bytes ⟨data.data.pop⟩])
     | .byteList limit, .bytes data =>
-      plain (pure (.bytes (if limit ≤ 600 then data ++ Array.replicate (limit + 1 - data.size) 0
-        else data)))
+      plain (pure (.bytes (if limit ≤ 600 then
+        data ++ ⟨Array.replicate (limit + 1 - data.size) 0⟩ else data)))
     | .bitVector _, .bits data => plain (Gen.element [.bits (data.push true), .bits data.pop])
     | .bitList limit, .bits data =>
       plain (pure (.bits (if limit ≤ 600 then data ++ Array.replicate (limit + 1 - data.size) true
@@ -221,7 +213,7 @@ def sszFits (oracle : Oracle) : Property IO := propertyM do
     classify "a struct with a value too few or too many" struct
     (serialize shape near).toOption.isSome === fits
     (hashTreeRoot shape near).toOption.isSome === fits
-    (jsonOf shape .opaque near).toOption.isSome === fits
+    (jsonOf shape .unmarked near).toOption.isSome === fits
     -- The oracle pairs the fields of a struct with what values it is given.
     --
     -- So it is not asked about a struct of another count.
@@ -237,7 +229,7 @@ It is the default only when every list in it holds nothing. -/
 partial def zeroed : Desc → Value → Value
   | _, .bool _ => .bool false
   | _, .uint _ => .uint 0
-  | _, .bytes data => .bytes (data.map fun _ => 0)
+  | _, .bytes data => .bytes ⟨data.data.map fun _ => 0⟩
   | _, .bits data => .bits (data.map fun _ => false)
   | .vector element _, .seq values | .list element _, .seq values
   | .progressiveList element _, .seq values => .seq (values.map (zeroed element))
@@ -293,12 +285,12 @@ def sszHasher (oracle : Oracle) : Property IO := propertyM do
         else "100 or more")
     let expected ← oracle.ask ["modelnode", name, typeText shape, valueText value, "1"]
     match result with
-    | .ok root => hex ⟨root⟩ === expected
+    | .ok root => hex root === expected
     | .error e => failWith s!"no root: {repr e}"
     -- The same hash without a monad, and SHA-256 with its table of zero roots.
     let pure := (hashTreeRootM (m := Id) (Hasher.ofHash (namedHash name)) shape value).run
-    pure.toOption.map (hex ⟨·⟩) === some expected
-    if name == "sha256" then (hashTreeRoot shape value).toOption.map (hex ⟨·⟩) === some expected
+    pure.toOption.map hex === some expected
+    if name == "sha256" then (hashTreeRoot shape value).toOption.map hex === some expected
 
 open Ssz in
 /-- The levels of types that the root of a value reads: one, and those of the values it holds. -/
@@ -330,7 +322,7 @@ def sszBudget : Property Id := property do
   match hashTreeRootAt budget shape value with
   | .ok root =>
     ensure (budget ≥ needed) "a root under the budget the value needs"
-    (hashTreeRoot shape value).toOption.map (hex ⟨·⟩) === some (hex ⟨root⟩)
+    (hashTreeRoot shape value).toOption.map hex === some (hex root)
   | .error e =>
     e.reason === "PROOF_INCOMPLETE"
     ensure (budget < needed) "no root with the budget the value needs"
@@ -340,6 +332,8 @@ def sszBudget : Property Id := property do
 instance : Element UInt8 := { make := UInt8.ofNat }
 instance : Element UInt32 := { make := fun n => UInt32.ofNat (n * 65537) }
 instance : Element (BitVec 128) := { make := fun n => BitVec.ofNat 128 (n * 2 ^ 100 + n) }
+instance : SszType.CountsBounded (SszList UInt16 3) := ⟨by decide⟩
+
 instance : Element (SszList UInt16 3) :=
   { make := fun n => ⟨((List.range (n % 4)).map fun i => UInt16.ofNat (n + i)).toArray,
       by simp; omega⟩ }
@@ -362,15 +356,29 @@ def typedAgrees (oracle : Oracle) (α : Type) [SszType α] (value : Value) : Tes
     (SszType.getGeneralizedIndex α []).toOption === some 1
     -- The root as a node of 32 bytes.
     (SszType.hashTreeRoot typed).toOption.map (fun node => hex ⟨node.toArray⟩) ===
-      (hashTreeRoot shape value).toOption.map (hex ⟨·⟩)
+      (hashTreeRoot shape value).toOption.map hex
 
 /-- The element types of a typed collection, by name. -/
 def elementNames : List String :=
   ["boolean", "uint8", "uint16", "uint32", "uint64", "uint128", "uint256", "Bytes32",
     "a container", "a list", "a bitlist", "a type chosen by a condition"]
 
-/-- A continuation run at the element type of a number. -/
-def withElement {β : Type} (element : Nat) (k : (α : Type) → [SszType α] → β) : β :=
+instance : SszType.CountsBounded (Bitlist 9) := ⟨by decide⟩
+instance : SszType.CountsBounded (Bitvector 3) := ⟨by decide⟩
+
+/-- A type chosen by a condition bounds its counts when both types do. -/
+instance {p : Prop} [decision : Decidable p] {α β : Type} [SszType α] [SszType β]
+    [SszType.CountsBounded α] [SszType.CountsBounded β] :
+    SszType.CountsBounded (@ite Type p decision α β) :=
+  match decision with
+  | .isTrue _ => inferInstanceAs (SszType.CountsBounded α)
+  | .isFalse _ => inferInstanceAs (SszType.CountsBounded β)
+
+/-- A continuation run at the element type of a number.
+
+Each element type bounds its counts, which a rooted sequence asks of its elements. -/
+def withElement {β : Type} (element : Nat)
+    (k : (α : Type) → [SszType α] → [SszType.CountsBounded α] → β) : β :=
   match element with
   | 0 => k Bool
   | 1 => k UInt8
@@ -391,7 +399,7 @@ def collectionNames : List String :=
     "Vector UInt8", "SszList UInt8", "RootedVector", "Rooted"]
 
 /-- A continuation run at the collection of a number, of an element type and a length. -/
-def withCollection {β : Type} (kind n : Nat) (α : Type) [SszType α]
+def withCollection {β : Type} (kind n : Nat) (α : Type) [SszType α] [SszType.CountsBounded α]
     (k : (γ : Type) → [SszType γ] → β) : β :=
   match kind with
   | 0 => k (Vector α (max n 1))
@@ -448,7 +456,7 @@ def typedString (oracle : Oracle) : Property IO := propertyM do
       ⟨#[0xf4, 0x90, 0x80, 0x80]⟩, ⟨#[0xe2, 0x82]⟩])])
   pure do
     let valid := (String.fromUTF8? raw).isSome
-    let read := SszType.ofValue (α := SszString limit) (.bytes raw.data)
+    let read := SszType.ofValue (α := SszString limit) (.bytes raw)
     classifyOne "bytes" ["a text within the limit", "a text over the limit", "no text"]
       (if !valid then "no text" else if raw.size ≤ limit then "a text within the limit"
         else "a text over the limit")
@@ -456,7 +464,7 @@ def typedString (oracle : Oracle) : Property IO := propertyM do
     | .ok typed =>
       ensure (valid && raw.size ≤ limit) "bytes that are no text of the type were read"
       hex typed.text.toUTF8 === hex raw
-      typedAgrees oracle (SszString limit) (.bytes raw.data)
+      typedAgrees oracle (SszString limit) (.bytes raw)
     | .error e =>
       ensure (!valid || raw.size > limit) s!"a text of the type was refused: {repr e}"
       e.reason === (if raw.size > limit then "LIMIT" else e.reason)
@@ -494,12 +502,12 @@ def forkedNames : List String :=
 
 /-- A continuation run at the type of a number, at forks, with an element type and a limit. -/
 def withForked {β : Type} (kind : Nat) (first last fork : Fork) (limit : Nat) (α : Type)
-    [SszType α] (k : (γ : Type) → [SszType γ] → β) : β :=
+    [SszType α] [SszType.CountsBounded α] (k : (γ : Type) → [SszType γ] → β) : β :=
   match kind with
-  | 0 => k (ForkList first fork α limit)
-  | 1 => k (ForkList first fork UInt8 limit)
-  | 2 => k (ForkBitlist first fork limit)
-  | 3 => k (RootedForkList first fork α limit)
+  | 0 => k (ForkList first fork α limit none)
+  | 1 => k (ForkList first fork UInt8 limit none)
+  | 2 => k (ForkBitlist first fork limit none)
+  | 3 => k (RootedForkList first fork α limit none)
   | 4 => k (Forked first fork)
   | _ => k (Phased first last fork)
 
@@ -673,8 +681,13 @@ def chunkPositions (oracle : Oracle) : Property IO := propertyM do
     (4, Gen.nat (.constant 0 4)),
     (3, Gen.element [5, 7, 8, 15, 16, 31, 32, 33, 63, 64, 255, 256, 257]),
     (1, Gen.nat (.linear 0 600))])
+  -- In a struct the step is the field at that place, by its name, or a name the struct lacks.
+  let part : PathStep := match shape with
+    | .container names _ | .progressiveContainer _ names _ =>
+      .field (names.getD step s!"no field {step}")
+    | _ => .position step
   pure do
-    let placed := shape.chunkPosition (.position step)
+    let placed := shape.chunkPosition part
     labelOutcome ["NOT_STEPPABLE", "NO_SUCH_FIELD", "NO_SUCH_POSITION"] placed
     classifyOne "of" constructors (constructorOf shape)
     classifyAny "the element" ["starts a chunk", "starts inside a chunk", "ends its chunk",
@@ -694,7 +707,7 @@ def chunkPositions (oracle : Oracle) : Property IO := propertyM do
       | .ok chunks => toString chunks
       | .error e => refusal e
     s!"{position} | {count} | {shape.itemLength}" ===
-      (← oracle.ask ["sszposition", typeText shape, toString step])
+      (← oracle.ask ["sszposition", typeText shape, pathText [part]])
 
 /-- A branch climbs to the root of the text under any hash, from any level, at any depth.
 
@@ -717,9 +730,9 @@ def branchEveryHash (oracle : Oracle) : Property IO := propertyM do
     classify "from a level above the leaves" (level > 0)
     classify "a branch longer than the depth" (extra > 0)
     classify "an index of 2 ^ depth or more" (index ≥ 2 ^ depth)
-    let node := leaf.headD #[]
+    let node := leaf.headD .empty
     -- From a level, the bits of the index above that level choose the sides.
-    hex ⟨(climbBranchM (m := Id) (namedHash name) index level node branch).run⟩ ===
+    hex (climbBranchM (m := Id) (namedHash name) index level node branch).run ===
       (← oracle.ask ["branchx", name, nodesText leaf, nodesText branch,
         toString (index >>> level)])
     let expected ← oracle.ask ["branchx", "sha256", nodesText leaf,
@@ -729,13 +742,13 @@ def branchEveryHash (oracle : Oracle) : Property IO := propertyM do
     ensure ((computeMerkleBranchRoot (chunkOf node) ((branch.take depth).dropLast.map chunkOf)
       depth index).toOption.isNone == decide (depth > 0)) "a branch shorter than its depth"
     -- By generalized index, the same branch behind zero nodes.
-    let root := chunkOf ((unhex? expected).getD .empty).data
+    let root := chunkOf ((unhex? expected).getD .empty)
     if index < 2 ^ depth then
       let zeros := List.replicate (index % 3) (Vector.replicate 32 (0 : UInt8))
       (isValidNormalizedMerkleBranch (chunkOf node) (zeros ++ (branch.take depth).map chunkOf)
         (2 ^ depth + index) root).toOption === some true
       (calculateMerkleRoot node (branch.take depth) (2 ^ depth + index)).toOption.map
-        (hex ⟨·⟩) === (if depth == 0 then none else some expected)
+        hex === (if depth == 0 then none else some expected)
 
 /-- A branch with nodes after its depth is valid, as `is_valid_merkle_branch` of phase0 says.
 
@@ -750,7 +763,7 @@ def branchLongerThanDepth (oracle : Oracle) : Property IO := propertyM do
       toString index]
     let expected ← oracle.ask ["branch", nodesText leaf, nodesText branch, toString depth,
       toString index, root]
-    toString (isValidMerkleBranch (chunkOf (leaf.headD #[])) (branch.map chunkOf) depth index
-      (chunkOf ((unhex? root).getD .empty).data)) === expected
+    toString (isValidMerkleBranch (chunkOf (leaf.headD .empty)) (branch.map chunkOf) depth index
+      (chunkOf ((unhex? root).getD .empty))) === expected
 
 end SerializationProperty

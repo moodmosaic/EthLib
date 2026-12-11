@@ -94,7 +94,7 @@ open Ssz in
 partial def valueText : Value → String
   | .bool b => if b then "true" else "false"
   | .uint n => quoted (toString n)
-  | .bytes data => quoted (hexOf data)
+  | .bytes data => quoted (hexOf data.data)
   | .bits data => jsonArray (data.toList.map fun bit => if bit then "1" else "0")
   | .seq elements => jsonArray (elements.map valueText)
   | .union selector data => "{\"s\":" ++ toString selector ++ ",\"d\":" ++ valueText data ++ "}"
@@ -102,7 +102,7 @@ partial def valueText : Value → String
 /-- The bytes and the root of a value, as the oracle writes them. -/
 def encodedText (shape : Ssz.Desc) (value : Ssz.Value) : String :=
   match Ssz.serialize shape value, Ssz.hashTreeRoot shape value with
-  | .ok bytes, .ok root => s!"{hex ⟨bytes⟩} {hex ⟨root⟩}"
+  | .ok bytes, .ok root => s!"{hex bytes} {hex root}"
   | .error e, _ => s!"error serialize {repr e}"
   | _, .error e => s!"error root {repr e}"
 
@@ -229,14 +229,14 @@ open Ssz in
 partial def genValueOf (wide : Bool) : Desc → Gen Value
   | .bool => .bool <$> Gen.bool
   | .uint width => .uint <$> genNatBits (8 * width)
-  | .byteVector length => (fun b => .bytes b.data) <$> genBytesN length
+  | .byteVector length => .bytes <$> genBytesN length
   | .byteList limit =>
     -- Under a great limit, now and then more bytes than an offset of two bytes can pass.
     Gen.frequency [
       (12, do
         let count ← genCount limit
-        (fun b => .bytes b.data) <$> genBytesN count),
-      (if limit ≥ 70000 then 1 else 0, (fun b => .bytes b.data) <$> genRun [65536, 70000])]
+        .bytes <$> genBytesN count),
+      (if limit ≥ 70000 then 1 else 0, .bytes <$> genRun [65536, 70000])]
   | .bitVector length => .bits <$> Gen.array (.singleton length) Gen.bool
   | .bitList limit => do
     let count ← genBitCount limit
