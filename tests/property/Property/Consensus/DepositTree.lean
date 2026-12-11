@@ -145,12 +145,14 @@ def treeMachine (oracle : Oracle) : StateMachine TreeModel TreeStep DepositTree 
         ensure s.accepted s!"a proof of deposit {index}, which is finalized or absent"
         leaf === leafOf (s.leaves.getD index 0)
         let flat := branch.toArray.foldl (fun acc node => acc ++ ⟨node.toArray⟩) ByteArray.empty
+        let .ok root := tree.getRoot | failWith "a tree of a few deposits gives no root"
         let ok ← oracle.ask ["pure", "deposit_proof", rootHex leaf, toString index,
-          rootHex tree.getRoot, hex flat]
+          rootHex root, hex flat]
         ok === "true"
         pure tree
   invariants tree s := do
-    rootHex tree.getRoot === (← modelRoot oracle s.leaves)
+    let .ok root := tree.getRoot | failWith "a tree of a few deposits gives no root"
+    rootHex root === (← modelRoot oracle s.leaves)
     tree.mixInLength === s.leaves.length
     tree.tree.getFinalized.2 === s.finalized
     match tree.getSnapshot with

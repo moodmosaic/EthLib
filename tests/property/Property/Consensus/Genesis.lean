@@ -56,7 +56,7 @@ def genesis (oracle : Oracle) : Property IO := propertyM do
         let result : Except TransitionError (State .phase0) :=
           initializeBeaconStateFromEth1 Config.minimal checks
             (Vector.ofFn fun i : Fin 32 => (Cryptography.Hash.sha256 "eth1".toUTF8)[i.val]!)
-            (UInt64.ofNat timestamp) read
+            (UInt64.ofNat timestamp) read rfl
         match result with
         | .error e =>
           ensure (expected.startsWith "error")
