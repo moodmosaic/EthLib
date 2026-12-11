@@ -5,6 +5,7 @@
 # Each shape is a state, then numbers.
 # A call that takes a slot gets it as an epoch and a place in the epoch, as there.
 #
+#     compute_subnets_for_sync_committee <epoch,offset,validator>
 #     is_aggregator <epoch,offset,committee> <proof hex>
 #     is_sync_committee_aggregator <proof hex>
 #     get_validators_custody_requirement <indices>
@@ -19,7 +20,6 @@ NUMBER_READERS = {
     "get_committee_assignment",
     "is_proposer",
     "is_assigned_to_sync_committee",
-    "compute_subnets_for_sync_committee",
     "get_ptc_assignment",
     "get_upcoming_proposal_slots",
     "get_inclusion_list_committee_assignment",
@@ -55,18 +55,38 @@ def across(chain, fork, state, count):
     return state
 
 
+def subnets(spec, state, slot, validator):
+    """The sync subnets of a validator for a slot whose committee the state holds."""
+    # For a slot of another period consensus-specs takes the next committee (consensus-specs#5870).
+    # EthLib refuses such a slot, as its CHANGELOG states, so this reference refuses it too.
+    period = spec.compute_sync_committee_period(spec.compute_epoch_at_slot(slot + 1))
+    current = spec.compute_sync_committee_period(spec.get_current_epoch(state))
+    assert period in (current, current + 1)
+    return spec.compute_subnets_for_sync_committee(state, slot, validator)
+
+
 # `protocols.py` sets how to get the module of another fork at the preset of the case.
 PRESETS = {}
 
 
 def prepare(spec, fork, state, call, words):
     """The argument and the function of a call of this module, or none for another call."""
+    # A name that ends in `:pinned` asks for the pinned function as it is, for the findings group.
+    pinned = call.endswith(":pinned")
+    call = call.removesuffix(":pinned")
     if call == "process_slots_across":
         (count,) = ops.numbers(words[0])
         return "-", lambda: across(PRESETS["chain"], fork, state, count)
     if call in NUMBER_READERS and hasattr(spec, call):
         f = ops.words64(spec, words[0])
         return "-", lambda: shown(getattr(spec, call)(state, *f))
+    if call == "compute_subnets_for_sync_committee" and hasattr(spec, call):
+        epoch, offset, validator = ops.numbers(words[0])
+        slot = spec.Slot((epoch * int(spec.SLOTS_PER_EPOCH) + offset) % 2**64)
+        member = spec.ValidatorIndex(validator)
+        if pinned:
+            return "-", lambda: spec.compute_subnets_for_sync_committee(state, slot, member)
+        return "-", lambda: subnets(spec, state, slot, member)
     if call in SLOT_READERS and hasattr(spec, call):
         epoch, offset = ops.numbers(words[0])
         slot = spec.Slot((epoch * int(spec.SLOTS_PER_EPOCH) + offset) % 2**64)
@@ -81,7 +101,10 @@ def prepare(spec, fork, state, call, words):
         return "-", lambda: spec.is_sync_committee_aggregator(proof)
     if call == "get_validators_custody_requirement" and hasattr(spec, call):
         indices = [spec.ValidatorIndex(i) for i in ops.numbers(words[0])] if words else []
-        return "-", lambda: spec.get_validators_custody_requirement(state, indices)
+        # The pinned text fails on an index outside the registry, and consensus-specs#5918 skips it.
+        # That change came after the pinned release, and EthLib follows it, as does this reference.
+        known = indices if pinned else [i for i in indices if i < len(state.validators)]
+        return "-", lambda: spec.get_validators_custody_requirement(state, known)
     if call == "process_payload_attestation" and hasattr(spec, call):
         seed, kind = ops.numbers(words[0])
         parent = state.latest_block_header.parent_root
