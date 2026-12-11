@@ -153,7 +153,7 @@ def entries (oracle : Oracle) : Property IO := propertyM do
   pure do
     let record : Enr := ⟨.empty, 0, e.pairs⟩
     let want ← oracle.ask ["enr_entries", toString e.count, e.fork.name, pairsText e.pairs]
-    let got := match readEntries (UInt64.ofNat e.count) e.fork record with
+    let got := match readConsensusEntries (UInt64.ofNat e.count) e.fork record with
       | .ok entries => entriesText entries
       | .error _ => "error"
     got === verdict want
