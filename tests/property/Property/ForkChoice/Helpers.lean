@@ -180,20 +180,29 @@ def subscribedSubnets (oracle : Oracle) : Property IO := propertyM do
 
 /-- The epochs of the phase 0 period, from the text of `weak-subjectivity.md`, in `Nat`.
 
-It is none where the text divides by zero or subtracts below zero. -/
-def phase0Epochs (N t T delta Delta : Nat) : Option Nat :=
+It is none where the text divides by zero or subtracts below zero.
+
+For large balances the text takes the longer of the epochs of the churn and of the top-ups.
+
+With `churnAlone` it takes the epochs of the churn only, which is the rule that EthLib states. -/
+def phase0Epochs (churnAlone : Bool) (N t T delta Delta : Nat) : Option Nat :=
   let D := 10
   if T * (200 + 3 * D) < t * (200 + 12 * D) then
-    if delta = 0 ∨ Delta = 0 then none
-    else some (max (N * (t * (200 + 12 * D) - T * (200 + 3 * D)) / (600 * delta * (2 * t + T)))
-      (N * (200 + 3 * D) / (600 * Delta)))
+    let churn := N * (t * (200 + 12 * D) - T * (200 + 3 * D)) / (600 * delta * (2 * t + T))
+    if churnAlone then (if delta = 0 then none else some churn)
+    else if delta = 0 ∨ Delta = 0 then none
+    else some (max churn (N * (200 + 3 * D) / (600 * Delta)))
   else if Delta = 0 ∨ T ≤ t then none
   else some (3 * N * D * t / (200 * Delta * (T - t)))
 
 /-- `phase0PeriodEpochs` is the formula of the text wherever it answers.
 
-It answers for every validator set that a chain can hold: up to 2^22 validators of 2048 ETH. -/
-def weakSubjectivityPhase0 : Property IO := pureIO do
+It answers for every validator set that a chain can hold: up to 2^22 validators of 2048 ETH.
+
+With `churnAlone` the formula is the rule that EthLib states, and without it the text as it is.
+
+EthLib leaves the text on purpose, so the property without it must fail: finding 5. -/
+def weakSubjectivityPhase0 (churnAlone : Bool) : Property IO := pureIO do
   let wide ← forAll Gen.bool
   let size : Gen Nat := if wide then genNatBits 64 else Gen.nat (.exponential 0 (2 ^ 22))
   let balance : Gen Nat := if wide then genNatBits 64 else Gen.nat (.linear 0 2048)
@@ -202,7 +211,7 @@ def weakSubjectivityPhase0 : Property IO := pureIO do
   let (delta, Delta) ← forAll (Gen.zip (Gen.frequency [(1, pure 0), (4, Gen.nat (.linear 1 70))])
     (Gen.frequency [(1, pure 0), (4, Gen.element [128, 512])]))
   let got := phase0PeriodEpochs (.ofNat N) (.ofNat t) (.ofNat T) (.ofNat delta) (.ofNat Delta)
-  match got, phase0Epochs N t T delta Delta with
+  match got, phase0Epochs churnAlone N t T delta Delta with
   | .ok epochs, some expected => epochs.toNat === expected
   | .ok epochs, none => failWith s!"EthLib answers {epochs} where the text has no value"
   | .error _, none => pure ()

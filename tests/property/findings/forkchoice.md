@@ -2,7 +2,9 @@
 
 The driver is `Property/ForkChoice.lean`, with its modules under `Property/ForkChoice/`.
 The oracle is `oracle/forkchoice.py`, with `oracle/forkchoice_store.py`, `oracle/forkchoice_lightclient.py` and `oracle/forkchoice_helpers.py`.
-The reference is the executable pyspec of consensus-specs at the commit that `tests/sources.toml` pins (`aa16bb4c`, v1.7.0-beta.4), with the minimal preset and BLS switched off on both sides.
+The reference is the executable pyspec of consensus-specs at the commit that `tests/sources.toml` pins (`36888ee8`, v1.7.0-beta.5), with the minimal preset and BLS switched off on both sides.
+It is the release `eth-consensus-specs==1.7.0b5` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which an install from the commit does not.
+It runs on `eth-ssz-specs` 0.2.0, from ssz-specs at `ce349963`, which `tests/sources.toml` pins too; the release declares `eth-ssz-specs==0.1.0`, and the vectors of consensus-specs are generated on 0.1.0.
 
 ```bash
 cd tests/property
@@ -12,13 +14,15 @@ lake exe forkchoice-property 1000
 HEDGEHOG_ONLY=phase0 lake exe forkchoice-property 1000    # The properties so named.
 ```
 
-No property found a place where EthLib computes something other than its source defines, apart from one documented and deliberate deviation (finding 1).
+No property found a place where EthLib computes something other than its source defines, apart from three documented and deliberate deviations (findings 1, 4 and 5).
 Every other disagreement that a run showed was the harness or the pyspec itself, and is listed under Findings so that the next round does not meet it again.
 
 ## What was tested
 
 Each state machine row counts sequences, not commands.
 A sequence of the store holds 1 to 40 commands, and one `chain` command stands for up to 12 blocks with their votes.
+The counts of 1,000 are those of the last run at that size, which was at v1.7.0-beta.4.
+At v1.7.0-beta.5 the driver ran at its default of 100 cases: its 25 properties passed and the 5 of the findings group failed, as they must, in 206 seconds.
 
 | Property | Style | EthLib definitions | Reference | Cases | Result |
 | --- | --- | --- | --- | --- | --- |
@@ -34,9 +38,11 @@ A sequence of the store holds 1 to 40 commands, and one `chain` command stands f
 | `compute_subnet_for_attestation` | plain | `computeSubnetForAttestation` | pyspec, with its 64-bit overflow | 1,000 | pass |
 | `compute_subnet_for_data_column_sidecar` | plain | `computeSubnetForDataColumnSidecar` | pyspec | 1,000 | pass |
 | `compute_subscribed_subnets` | plain | `computeSubscribedSubnets` | pyspec | 1,000 | pass |
-| the weak subjectivity period of phase 0 | plain | `phase0PeriodEpochs` | the formula of `weak-subjectivity.md` in `Nat` | 1,000 | pass |
+| the weak subjectivity period of phase 0 | plain | `phase0PeriodEpochs` | the formula of `weak-subjectivity.md` in `Nat`, with the churn alone for large balances (finding 5) | 1,000 | pass |
 | the weak subjectivity period of Electra | plain | `balanceChurnPeriod` | the Electra formula in `Nat`, with its 64-bit bounds | 1,000 | pass |
 | `on_attestation` takes every vote that the pyspec takes, at fulu and phase0 | `StateMachine`, group `forkchoice: findings` | `Store.onAttestation` | pyspec | 2 x 1,000 | fails by design (finding 1) |
+| gossip judges a vote as the pyspec does, at fulu and phase0 | `StateMachine`, group `forkchoice: findings` | `validateGossipMessage` for attestations and aggregates | pyspec | 2 x 300 | fails by design (finding 4) |
+| the weak subjectivity period of phase 0 is that of the text | plain, group `forkchoice: findings` | `phase0PeriodEpochs` | the formula of `weak-subjectivity.md` in `Nat`, as it is | 300 | fails by design (finding 5) |
 
 ### The store and gossip machine
 
@@ -56,12 +62,18 @@ Every wire block, vote and slashing first goes through its gossip check on both 
 
 At Gloas a block has a payload of its own and builds on the payload of its parent or without it, a `chain` reveals the envelope of most of its blocks, and the view holds the status of the head and the weights of the pending, the empty and the full node of every block.
 An envelope may be mutated in five ways, and a payload vote may come from outside the committee, for another slot or for an unknown block.
+The bid of a block names the hash of the header of its payload, as the tests of the pyspec compute it, since EthLib's gossip of an envelope computes that hash; the pyspec keeps its engine that takes every payload, which its test helpers replace.
 The run of 1,000 sequences at gloas had 2,668 envelopes accepted and 598 refused, 232 payload votes accepted and 268 refused, and 3,987 views with a full head.
 
 EthLib alone must also keep five invariants after every command: the finalized and justified epochs and the clock do not go back, the finalized epoch is at most the justified one, the head descends from the justified block, and a boost names a block of the current slot.
 
 The final run of 1,000 sequences at each of the eight forks, with the 300 or so sequences of the findings group, reached this, as `FC_STATS=1` prints: 94,827 views compared, 26,949 blocks accepted and 8,873 refused, 36,459 votes from blocks, 1,748 wire votes accepted and 7,737 refused, 839 slashings accepted and 3,284 refused, 4,334 views with a justified epoch above 0 and 681 with a finalized one, 11,684 views of a forked tree, 7,080 with equivocators, 229 where the proposer head is the parent.
 Gossip gave 24,581 accepts, 11,092 ignores and 149 rejects on blocks, 4,560, 10,954 and 2,077 on attestations, 3,976, 5,149 and 1,540 on aggregates, and 824, 259 and 3,040 on slashings.
+
+The run of 100 sequences at v1.7.0-beta.5, with the sequences of the findings group, reached 13,945 views, 4,777 blocks accepted and 3,138 refused, 5,967 votes from blocks, 245 wire votes accepted and 1,222 refused, 89 slashings accepted and 386 refused, 384 views with a justified epoch above 0 and 89 with a finalized one, 1,513 views of a forked tree, 679 with equivocators, 33 where the proposer head is the parent.
+At gloas it had 212 envelopes accepted and 50 refused, 18 payload votes accepted and 21 refused, and 464 views with a full head.
+Gossip gave 4,529 accepts, 3,371 ignores and 15 rejects on blocks, 631, 1,686 and 337 on attestations, 502, 847 and 239 on aggregates, 88, 28 and 359 on slashings, and 171, 58 and 33 on envelopes.
+The main machine left 123 gossip checks of a vote out, 75 for other committees and 48 for the clock (finding 4).
 
 The harness was checked with four mutants of the pyspec, set by `FC_MUTANT` (`tie`, `boost`, `newer`, `viable`): a tie that goes to the lesser root, a boost of one percent less, a latest message replaced at an equal epoch, and a voting source one epoch off.
 Each failed within 300 sequences.
@@ -87,7 +99,7 @@ A mutant of the pyspec with the arguments of `is_better_update` swapped (`FC_MUT
 
 ### 1. `Store.onAttestation` refuses votes that `on_attestation` accepts (OPEN: documented and deliberate)
 
-Definition: `EthLib/Consensus/ForkChoice/Handlers.lean:386`, the call of `checkAttestationCommittees`.
+Definition: `EthLib/Consensus/ForkChoice/Handlers.lean:471`, the call of `checkAttestationCommittees`.
 
 Shrunk counterexample at phase0, 32 validators, so one committee per slot:
 
@@ -145,6 +157,97 @@ The driver now takes an exception of the pyspec that is no gossip verdict as und
 - A driver bug: with `ONLY` unset the filter dropped every property; fixed.
 - In every state of the machine the weak subjectivity period is 256: the validator sets are too small to add an epoch.
   The two pure properties of the period cover the arithmetic instead.
+
+### 4. Gossip judges a vote by the state of its block, and after the clock (OPEN: documented and deliberate)
+
+Definition: `EthLib/Consensus/Gossip/Attestation.lean:192`, the call of `blockStateAtEpoch` in `validateBeaconAttestation`, and the same call at lines 270 and 341 for a single attestation and an aggregate.
+
+The source, `p2p-interface.md` at the pinned commit, reads the committees of a vote in the state of the head, and before it reads the clock:
+
+```python
+    state = store.block_states[get_head(store).root]
+
+    # [REJECT] The committee index is within the expected range
+    committees_per_slot = get_committee_count_per_slot(state, target_epoch)
+    if committee_index >= committees_per_slot:
+        raise GossipReject("committee index out of range")
+
+    # [REJECT] The attestation is for the correct subnet
+    ...
+    # [IGNORE] The attestation slot is within the propagation range
+```
+
+EthLib reads the clock and the target epoch first, then the state of the voted block advanced to the target epoch.
+Its comments say so: "The clock and target checks come before the state is read, so a far slot is not advanced to", and "the committee is the committee of the vote's epoch on its branch, not the head's".
+Upstream made the change in the pull requests #5292 and #5294, and reported the reading of the source as consensus-specs#5884.
+So the two sides differ on two kinds of votes.
+
+The first is a vote that the clock ignores and whose committee index or subnet is wrong.
+Shrunk counterexample at fulu, 64 validators, on the subnet after its own:
+
+```text
+[Cmd.attest 0 1 0 8640 0]
+```
+
+It is a vote of slot 1 for the anchor while the clock is at slot 0.
+EthLib answers `ignore (attestation slot is from a future slot)`, and the pyspec `reject`, with `attestation is for wrong subnet`.
+
+The second is a vote for a block of another branch than the head's, at an epoch where the two branches shuffle the committees differently.
+Shrunk counterexample at fulu, 32 validators:
+
+```text
+[Cmd.chain 0 9 1 0, Cmd.attest 0 18 0 65535 0]
+```
+
+Nine blocks follow the anchor, in every second slot up to 18, and the vote of slot 18 is for the anchor, by the committee that the state of the anchor has at epoch 2.
+EthLib accepts it, and the pyspec rejects it with `attester is not a member of the committee`, and its aggregate with `aggregator is not a member of the committee`.
+`on_attestation` of the pyspec takes that vote one slot later, since it reads the state of the target checkpoint, as EthLib's gossip does.
+
+The main machine leaves the gossip check of such a vote out (the oracle's `vote_gossip`), and still sends the vote to `on_attestation`.
+
+To see it again, the second line for the second kind alone:
+
+```bash
+HEDGEHOG_ONLY="gossip judges" lake exe forkchoice-property 300
+HEDGEHOG_ONLY="gossip judges" FC_KEEP=committees lake exe forkchoice-property 300
+```
+
+### 5. The weak subjectivity period of phase 0 takes the churn alone (OPEN: documented and deliberate)
+
+Definition: `EthLib/Consensus/WeakSubjectivity.lean:107`, `phase0PeriodEpochs`.
+
+The source, `weak-subjectivity.md` at the pinned commit, for an average balance `t` that is large against the largest `T`:
+
+```python
+    if t * (200 + 12 * D) > T * (200 + 3 * D):
+        epochs_for_validator_set_churn = (
+            N * (t * (200 + 12 * D) - T * (200 + 3 * D)) // (600 * delta * (2 * t + T))
+        )
+        epochs_for_balance_top_ups = N * (200 + 3 * D) // (600 * Delta)
+        ws_period += max(epochs_for_validator_set_churn, epochs_for_balance_top_ups)
+```
+
+EthLib adds the epochs of the churn alone.
+Its comment says why: "A top-up only speeds an attack, and a validator at the largest balance needs none. So EthLib takes the churn alone, which never exceeds the time of the attack."
+The CHANGELOG states it with consensus-specs#5866, where it is reported to the source, and upstream made the change in pull request #4683.
+
+For 600,000 validators of 24 ETH on average, a churn of 9 and 512 deposits an epoch, the churn gives 444 epochs and the top-ups 449: the text adds 449, and EthLib 444.
+The property of the text shrinks further, to a case where the text has no value:
+
+```text
+false, (0, 21), 21, (1, 0)
+```
+
+It is no validator, an average and a largest balance of 21 ETH, a churn of 1 and no deposit in an epoch.
+The text divides by the deposits, and EthLib answers 0.
+
+The property of the helpers group requires EthLib's rule, and the property of the findings group the text's.
+
+To see it again:
+
+```bash
+HEDGEHOG_ONLY="that of the text" lake exe forkchoice-property 300
+```
 
 ## Not covered
 
