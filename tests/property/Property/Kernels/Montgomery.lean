@@ -11,7 +11,7 @@ import EthLib.Cryptography.Bls.Fr
 
 `Cryptography/Montgomery.lean` is written once for every odd modulus below `2 ^ (32 n)`.
 
-EthLib uses it at three moduli: the field of secp256k1, and `Fr` and `Fp` of BLS12-381.
+EthLib uses it at two moduli: `Fr` and `Fp` of BLS12-381.
 
 Here the modulus is generated: any odd number of eight or of twelve limbs.
 
@@ -29,6 +29,17 @@ def negInv32 (p : Nat) : Nat :=
     (fun x _ => x * (2 ^ 32 + 2 - p * x % 2 ^ 32) % 2 ^ 32) 1
   (2 ^ 32 - inverse) % 2 ^ 32
 
+/-- A candidate for the inverse of the integer of the limbs `a`, by the kind `p / 2 mod 3`.
+
+It is none, or the limbs themselves, which few elements accept, or the inverse found on `Nat`.
+
+`Montgomery.inv` keeps a candidate whose product with the element is one, and else runs Euclid. -/
+def candidate (n : Nat) [Words n] [Limbs n] (p : Nat) (a : Limbs.T n) : Option (Limbs.T n) :=
+  match p / 2 % 3 with
+  | 0 => none
+  | 1 => some a
+  | _ => some (Limbs.ofNat (modInv p (Limbs.val a)))
+
 /-- The Montgomery constants of an odd `p` below `2 ^ (32 n)`, computed on `Nat`.
 
 Each proof of the structure is a check at run time, so a wrong constant gives nothing. -/
@@ -38,15 +49,12 @@ def mkModulus (n : Nat) [Words n] [Limbs n] (p : Nat) : Option (Modulus n) :=
   let pinv := UInt64.ofNat (negInv32 p)
   let r1 : Limbs.T n := Limbs.ofNat (2 ^ (32 * n) % p)
   let r2 : Limbs.T n := Limbs.ofNat (2 ^ (32 * n) * 2 ^ (32 * n) % p)
-  let pm2 : Limbs.T n := Limbs.ofNat (p - 2)
   if h1 : Limbs.val pLimbs = p then
     if h2 : (p * pinv.toNat + 1) % 2 ^ 32 = 0 then
       if h3 : Limbs.val r1 = 2 ^ (32 * n) % p then
         if h4 : Limbs.val r2 = 2 ^ (32 * n) * 2 ^ (32 * n) % p then
-          if h5 : Limbs.val pm2 = p - 2 then
-            some { p, pLimbs, pinv, r1, r2, pm2, pLimbs_spec := h1, pinv_spec := h2,
-                   r1_spec := h3, r2_spec := h4, pm2_spec := h5 }
-          else none
+          some { p, pLimbs, pinv, r1, r2, pLimbs_spec := h1, pinv_spec := h2, r1_spec := h3,
+                 r2_spec := h4, invCandidate := candidate n p }
         else none
       else none
     else none
@@ -193,7 +201,8 @@ def model (n : Nat) (genP : Gen Nat) : Model Field Op where
     | .sub x => { s with acc := (s.acc + s.p - x % s.p) % s.p }
     | .subFrom x => { s with acc := (x % s.p + s.p - s.acc) % s.p }
     | .neg => { s with acc := (s.p - s.acc) % s.p }
-    | .inv => { s with acc := modPow s.p s.acc (s.p - 2) }
+    -- The inverse is the coefficient of the extended Euclidean algorithm, for any modulus.
+    | .inv => { s with acc := modInv s.p s.acc }
     | .pow e => { s with acc := modPow s.p s.acc e }
     | .powLimbs e => { s with acc := modPow s.p s.acc (e % 2 ^ (32 * n)) }
     | .trip | .bytes _ | .fin => s
@@ -252,8 +261,16 @@ def machine (n : Nat) [Words n] [Limbs n] (genP : Gen Nat) (pick : Nat → Optio
       | .inv => do
         classify "inv: of zero" (before.acc == 0)
         classify "inv: of an element with no inverse" (Nat.gcd before.acc p != 1)
+        -- A candidate is right when its product with the integer of the limbs is one.
+        match M.invCandidate x.limbs with
+        | some c =>
+          let right := Limbs.val c * mine % p == 1 % p
+          classify "inv: the candidate of the modulus is right" right
+          classify "inv: the candidate of the modulus is wrong, so Euclid answers" (!right)
+        | none => classify "inv: the modulus gives no candidate" true
         let y := Montgomery.inv x
-        if probablyPrime p && before.acc != 0 then (x * y).toNat === 1 % p
+        -- Euclid gives `s` with `s a = gcd(a, p) mod p`, and the gcd of an inverse is one.
+        (x * y).toNat === Nat.gcd before.acc p % p
         pure y
       | .pow e => pure (Montgomery.pow x e)
       | .powLimbs e => pure (Montgomery.powLimbs x (Limbs.ofNat e))
@@ -325,58 +342,5 @@ def wordsProduct : Property IO := pureIO do
   classify "b is p or more" (b ≥ p)
   label s!"{n} limbs"
   Montgomery.num n (Words.word out) 0 === a * b % p * modInv p (R % p) % p
-
-/-- The product in two parts, split at any row, is the whole product when `2 p ≤ R`.
-
-`Montgomery.mulLow` says so: the limbs that join the parts hold the whole state only then.
-
-Above `R / 2` the property only counts how often the two differ. -/
-@[nospecialize, noinline]
-def split (n : Nat) [Words n] [Limbs n] (genP : Gen Nat) : Property IO := pureIO do
-  let R := 2 ^ (32 * n)
-  let p ← forAll genP
-  let k ← forAll (Gen.nat (.constant 0 n))
-  let a ← forAll ((· % p) <$> genNear p (32 * n))
-  let b ← forAll (Gen.frequency [(2, genNear p (32 * n)), (1, (fun (d, other) =>
-    (firingForm n p a d).getD other) <$> Gen.zip (Gen.nat (.constant 0 200)) (genNear p (32 * n)))])
-  have : Words k := wordsOf k
-  have : Words (n - k) := wordsOf (n - k)
-  let digits (x : Nat) : Nat → UInt64 := Montgomery.Limbs.digit x
-  let pinv := UInt64.ofNat (negInv32 p)
-  let lo : Limbs.T n := Montgomery.mulLow (n := n) k (digits p) pinv (digits a) (digits b)
-  let whole : Limbs.T n := Montgomery.mulHigh (n := n) (n - k) (digits p) pinv (digits a)
-    (digits b) k lo Limbs.pack
-  let want := a * b % p * modInv p (R % p) % p
-  label s!"split at row {k}"
-  classify "the final subtraction fired" (ciosBranches n p a b).1
-  if 2 * p ≤ R then
-    label "2 p ≤ R"
-    Limbs.val whole === want
-  else
-    classify "2 p > R: the parts give the product" (Limbs.val whole == want)
-    classify "2 p > R: the parts give another number" (Limbs.val whole != want)
-
-/-- Fails by design: the product in two parts is the whole product also when `2 p > R`.
-
-`Montgomery.mulLow` states the condition `2 p ≤ R`, and this property shows that it is needed.
-
-Above `R / 2` a row can leave a word above the limbs, and the limbs that join the parts drop it.
-
-EthLib splits the product only for `Fp` of BLS12-381, where `2 p < R`. -/
-@[nospecialize, noinline]
-def splitAbove (n : Nat) [Words n] [Limbs n] : Property IO := pureIO do
-  let R := 2 ^ (32 * n)
-  let p ← forAll ((fun d => R - 1 - 2 * d) <$> Gen.nat (.exponential 0 (R / 4 - 1)))
-  let k ← forAll (Gen.nat (.constant 0 n))
-  let a ← forAll ((p - 1 - ·) <$> Gen.nat (.exponential 0 (p - 1)))
-  let b ← forAll ((p - 1 - ·) <$> Gen.nat (.exponential 0 (p - 1)))
-  have : Words k := wordsOf k
-  have : Words (n - k) := wordsOf (n - k)
-  let digits (x : Nat) : Nat → UInt64 := Montgomery.Limbs.digit x
-  let pinv := UInt64.ofNat (negInv32 p)
-  let lo : Limbs.T n := Montgomery.mulLow (n := n) k (digits p) pinv (digits a) (digits b)
-  let whole : Limbs.T n := Montgomery.mulHigh (n := n) (n - k) (digits p) pinv (digits a)
-    (digits b) k lo Limbs.pack
-  Limbs.val whole === a * b % p * modInv p (R % p) % p
 
 end KernelsProperty.Mont

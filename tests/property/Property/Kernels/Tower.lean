@@ -107,7 +107,7 @@ def blsSubfields (oracle : Oracle) : Property IO := propertyM do
     coeffs (up2 (a2 * b2)) === (← ask "mul" (up2 a2) [word (coeffs (up2 b2))])
     coeffs (up2 a2.inverse) === (← ask "inv" (up2 a2) [])
     coeffs (up2 a2.conjugate) === (← ask "frob" (up2 a2) ["1"])
-    coeffs (up2 (a2.powNat e)) === (← ask "pow" (up2 a2) [toString e])
+    coeffs (up2 (Cryptography.Fp2.powNat a2 e)) === (← ask "pow" (up2 a2) [toString e])
     coeffs (up2 a2.mulByOnePlusI) ===
       (← ask "mul" (up2 a2) [word (coeffs (up2 ⟨Bls.Fp.one, Bls.Fp.one⟩))])
     -- `Fp6`.
@@ -225,7 +225,7 @@ def bnFp12 (oracle : Oracle) : Property IO := propertyM do
     bnCoeffs x.inverse === (← ask "inv" a [])
     bnCoeffs x.frobenius === (← ask "frob" a ["1"])
     bnCoeffs (AltBn128.Fp12.frobeniusPow n x) === (← ask "frob" a [toString n])
-    bnCoeffs (AltBn128.Fp12.powBits 64 x e) === (← ask "pow" a [toString e])
+    bnCoeffs (Base.powBits 64 x e) === (← ask "pow" a [toString e])
     bnCoeffs (AltBn128.Fp12.scale (Fin.ofNat q c) x) === a.map fun s => c * s % q
     -- `Fp2`, as the subfield with `i = w^6 - 9`.
     let a2 : AltBn128.Fp2 := ⟨Fin.ofNat q a[0]!, Fin.ofNat q a[1]!⟩
@@ -236,7 +236,7 @@ def bnFp12 (oracle : Oracle) : Property IO := propertyM do
     up (a2 * b2) === (← ask "mul" (up a2) [word (up b2)])
     up a2.inv === (← ask "inv" (up a2) [])
     up a2.conj === (← ask "frob" (up a2) ["1"])
-    up (AltBn128.Fp2.powBits 64 a2 e) === (← ask "pow" (up a2) [toString e])
+    up (Cryptography.Fp2.powNat a2 e) === (← ask "pow" (up a2) [toString e])
 
 /-- The constants of the curves are those of py_ecc and of OpenSSL. -/
 def curveConstants (oracle : Oracle) : Property IO := propertyM do

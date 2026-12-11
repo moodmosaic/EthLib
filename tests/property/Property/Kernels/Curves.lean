@@ -70,7 +70,7 @@ def genCurve : Gen Curve := do
   let fine := [b, (b + 1) % q, (b + 2) % q].find? fun b => (4 * a ^ 3 + 27 * b ^ 2) % q != 0
   pure ⟨q, a, fine.getD 1⟩
 
-/-- `Jacobian.add`, `double`, `mulBits`, `mulAdd` and `toAffine` are the affine group law. -/
+/-- `Jacobian.add`, `double`, `mulNat`, `mulAdd` and `toAffine` are the affine group law. -/
 def jacobian : Property IO := pureIO do
   let curve ← forAll genCurve
   let ⟨q, a, b⟩ := curve
@@ -89,11 +89,12 @@ def jacobian : Property IO := pureIO do
   let (junkX, junkY) ← forAll (Gen.zip (Gen.nat (.constant 0 (q - 1)))
     (Gen.nat (.constant 0 (q - 1))))
   let order := orderOf q a p1
-  let fuel ← forAll (Gen.nat (.constant 0 10))
+  -- A scalar of any length up to ten bits, so that short ones are as common as long ones.
+  let bits ← forAll (Gen.nat (.constant 0 10))
   let k ← forAll (Gen.frequency [
     (4, (fun d => (order + d) - 1) <$> Gen.nat (.constant 0 2)), (2, Gen.nat (.constant 0 2)),
-    (1, pure (2 ^ fuel - 1)), (3, Gen.nat (.constant 0 (2 ^ fuel)))])
-  let l ← forAll (Gen.nat (.constant 0 (2 ^ fuel - 1)))
+    (1, pure (2 ^ bits - 1)), (3, Gen.nat (.constant 0 (2 ^ bits)))])
+  let l ← forAll (Gen.nat (.constant 0 (2 ^ bits - 1)))
   if h : q = 0 then discard else
   have : NeZero q := ⟨h⟩
   -- A point in Jacobian coordinates with the given `Z`; any `X` and `Y` at infinity.
@@ -114,34 +115,17 @@ def jacobian : Property IO := pureIO do
   classify "Q has Z = 1" (z2 == 1 && p2.isSome)
   classify "the scalar is the order of P" (k == order)
   classify "the scalar is zero" (k == 0)
-  classify "the scalar does not fit the fuel" (k ≥ 2 ^ fuel)
   lower j1 === p1
   lower (Jacobian.add fa j1 j2) === affineAdd q a p1 p2
   lower (Jacobian.double fa j1) === affineAdd q a p1 p1
-  -- The text asks for a scalar below `2 ^ fuel`; a larger one loses its higher bits.
-  lower (Jacobian.mulBits fa fuel k j1) === affineMul q a (k % 2 ^ fuel) p1
-  lower (Jacobian.mulAdd fa fuel (k % 2 ^ fuel) j1 l j2) ===
-    affineAdd q a (affineMul q a (k % 2 ^ fuel) p1) (affineMul q a l p2)
-  lower (Jacobian.ofAffine (Fin.ofNat q junkX) (Fin.ofNat q junkY)) === some (junkX, junkY)
+  lower (Jacobian.mulNat fa k j1) === affineMul q a k p1
+  lower (Jacobian.mulAdd fa k j1 l j2) ===
+    affineAdd q a (affineMul q a k p1) (affineMul q a l p2)
+  -- The form of a point has `Z = 1`, and that of the point at infinity has `Z = 0`.
+  lower (ShortWeierstrass.Point.toJacobian (.affine (Fin.ofNat q junkX) (Fin.ofNat q junkY))) ===
+    some (junkX, junkY)
+  lower (ShortWeierstrass.Point.toJacobian (.infinity : ShortWeierstrass.Point (Fin q))) === none
   lower (Jacobian.infinity : Jacobian q) === none
-
-/-- Fails by design: `mulBits` gives `k P` also for a scalar of `2 ^ fuel` or more.
-
-`Jacobian.mulBits` asks for `k < 2 ^ fuel`, and this property shows that the bound is needed.
-
-A larger scalar loses its higher bits, as the property above pins. -/
-def beyondFuel : Property IO := pureIO do
-  let curve ← forAll genCurve
-  let ⟨q, a, b⟩ := curve
-  let points := pointsOf q a b
-  let fuel ← forAll (Gen.nat (.constant 0 6))
-  let k ← forAll (Gen.nat (.constant 0 200))
-  if h : q = 0 then discard else
-  have : NeZero q := ⟨h⟩
-  let (x, y) ← forAll (if points.isEmpty then Gen.discard else Gen.element points)
-  let pt : Jacobian q := Jacobian.ofAffine (Fin.ofNat q x) (Fin.ofNat q y)
-  (Jacobian.mulBits (Fin.ofNat q a) fuel k pt).toAffine.map (fun (x, y) => (x.val, y.val)) ===
-    affineMul q a k (some (x, y))
 
 /-- A scalar at the edges of a group order `n`, of the field and of 256 bits. -/
 def genScalar (n : Nat) : Gen Nat :=
@@ -157,7 +141,7 @@ def showPoint (pt : Option (Nat × Nat)) : String :=
 
 /-- Scalar multiples of the generators of secp256k1 and P-256, at the edges of the order.
 
-The first runs on Montgomery limbs with `a = 0`, the second on `Fin` with `a = -3`. -/
+The first runs in Montgomery form on four words with `a = 0`, the second on `Fin` with `a = -3`. -/
 def generators (oracle : Oracle) : Property IO := propertyM do
   let k ← forAll (genScalar Secp256k1.Fn.modulus)
   let l ← forAll (genScalar Secp256r1.Fn.modulus)
@@ -169,11 +153,11 @@ def generators (oracle : Oracle) : Property IO := propertyM do
     classify "k1: the scalar is above n" (k > Secp256k1.Fn.modulus)
     classify "r1: the scalar is 0 mod n" (l % Secp256r1.Fn.modulus == 0)
     classify "r1: the scalar is above n" (l > Secp256r1.Fn.modulus)
-    let k1 : Option (Nat × Nat) := match Secp256k1.Point.mulBits 256 k .generator with
+    let k1 : Option (Nat × Nat) := match Secp256k1.Point.mulNat k Secp256k1.Point.generator with
       | .infinity => none
       | .affine x y => some (x.val, y.val)
     showPoint k1 === (← oracle.ask ["mulg", "k1", toString k])
-    let r1 : Option (Nat × Nat) := match Secp256r1.Point.mulBits 256 l .generator with
+    let r1 : Option (Nat × Nat) := match Secp256r1.Point.mulNat l Secp256r1.Point.generator with
       | .infinity => none
       | .affine x y => some (x.val, y.val)
     showPoint r1 === (← oracle.ask ["mulg", "r1", toString l])
