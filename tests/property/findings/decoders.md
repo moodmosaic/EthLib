@@ -17,7 +17,7 @@ So a bug that remains is not in what these properties reach, or it is in a part 
 Every refusal and every accepted input is compared with a reference, and the shares of each kind are in the table.
 
 The last run was at 1,000 cases, on upstream master of 2026-12-11: 80 properties passed, 59,214 cases in all, in about 90 seconds.
-The default run of 100 cases passed eight times in a row after the minimums of `cover` were set.
+A run below 1,000 cases counts each class and asks no minimum; so the default run of 100 cases passed 30 times in a row.
 The findings group of this driver is empty.
 
 ## What was tested
@@ -249,7 +249,9 @@ For the largest RPC, the reference was given 1023 bytes of overhead in place of 
 - `load_der_public_key` raises `UnsupportedAlgorithm`, not `ValueError`, for an unknown key OID; the oracle crashed on a flipped byte.
 - The first RFC 5280 reader of the oracle did not validate algorithm parameters, and EthLib does.
 - A scratch file in the shared scratchpad was overwritten by another agent.
-- A default run held one CertificateVerify in 100 cases, below its minimum of 3%, and exited 1; the seven message names and the nine extension forms are a tenth of the cases each and keep that minimum, so a default run can fail by its draw alone.
+- A default run held one CertificateVerify in 100 cases, below its minimum of 3%, and exited 1; another held 2% of yamux data frames that were changed and still accepted, against 3%.
+  A run of 100 cases asked 211 minimums, and by the generators and the shares of 20 runs some one of them fell short in about one run in ten, by the draw alone.
+  So a run below 1,000 cases now counts each class and asks no minimum (`Support/Coverage.lean`).
 
 - The first generator of capability lists shared nothing in 70% of cases; both lists now hold a common part.
 - The self-check of `decoders_devp2p.py` ran before the functions it calls were defined, so the oracle of every agent failed to start for about a minute.
@@ -299,6 +301,7 @@ What was awkward.
 
 - A minimum of `cover` depends on the run length, and the default run of a driver is 100 cases: a kind at 3% is absent from one run in twenty, and 22 frame types each at 3% fail most short runs.
   This layer has `coverLong long minimum name b`, which is `classify` under 1,000 cases; a `cover` that knows the number of tests, or a minimum that is waived below a count of tests, would do it in the library.
+  `Support.minimumsOfLongRuns` now waives them for a whole driver, by a map over the journal of each case.
 - `cover` takes a whole percentage, so a kind that is rightly rare cannot be required below 1%.
 - A `cover` in a helper that several properties share counts in each of them; a flag had to be passed through.
 - The report lists `cover`, `classify` and `label` lines in the order of first appearance, which changes from run to run; a fixed order would make two runs comparable.
