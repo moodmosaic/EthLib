@@ -5,7 +5,7 @@
 #         --override oracle/requirements-kernels.txt
 crc32c==2.9.post0
 cryptography==50.0.2
-eth-consensus-specs==1.7.0b5
+eth-consensus-specs==1.7.0b6
 eth-ssz-specs @ git+https://github.com/ethereum/ssz-specs@ce349963b90f029d510a28279b5042ed199c3bc6
 py-ecc==8.0.0
 pycryptodome==4.5.0

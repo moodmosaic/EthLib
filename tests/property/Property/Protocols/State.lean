@@ -26,10 +26,13 @@ namespace ProtocolsProperty
 abbrev State (preset : Preset) (fork : Fork) := BeaconState preset fork
 
 /-- The forks of the consensus layer, by the name of consensus-specs. -/
+/-
+EthLib leaves EIP-8483 out of Heze until upstream #2011 is decided, so it cannot
+read a Heze state or block of the pinned release.  The drivers stop at Gloas.
+-/
 def allForks : List (String × Fork) :=
   [("phase0", .phase0), ("altair", .altair), ("bellatrix", .bellatrix), ("capella", .shapella),
-    ("deneb", .dencun), ("electra", .pectra), ("fulu", .fusaka), ("gloas", .glamsterdam),
-    ("heze", .hegota)]
+    ("deneb", .dencun), ("electra", .pectra), ("fulu", .fusaka), ("gloas", .glamsterdam)]
 
 /-- The forks of the execution layer and of the blob schedule that lie between consensus forks.
 
