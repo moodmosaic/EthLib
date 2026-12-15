@@ -1,9 +1,10 @@
 # Consensus: the beacon chain state transition and its helpers
 
 The driver is `Property/Consensus.lean`, with its modules under `Property/Consensus/`.
-The reference is the executable consensus-specs (`eth_consensus_specs`, minimal preset) at commit `36888ee8`, which is `v1.7.0-beta.5`, the pin of `tests/sources.toml`.
+The reference is the executable consensus-specs (`eth_consensus_specs`, minimal preset) at commit `dbc6c68e`, which is `v1.7.0-beta.6`, the pin of `tests/sources.toml`.
 `oracle/requirements-consensus.txt` lists what the oracle needs.
-It is the release `eth-consensus-specs==1.7.0b5` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which an install from the commit does not.
+It is the release `eth-consensus-specs==1.7.0b6` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which an install from the commit does not.
+The pin moved from `v1.7.0-beta.5` on 2026-12-15; the driver stops at Gloas because EthLib leaves EIP-8483 out of Heze until upstream #2011 is decided.
 It runs on `eth-ssz-specs` 0.2.0, from ssz-specs at `ce349963`, which `tests/sources.toml` pins too.
 The release declares `eth-ssz-specs==0.1.0`, and the vectors of consensus-specs are generated on 0.1.0, so the requirements file overrides that pin.
 
@@ -114,7 +115,7 @@ Each is one line, as the brief asks.
 - From Gloas: `processParentExecutionPayload` and `processPayloadAttestation` on their own, and `stateTransition` with a block signature and a state root.
   A whole `processBlock` runs them in the group `blocks-gloas`.
   The builders, their payments and their withdrawals are in the generated states, and the bid, the builder requests and the steps that read them are compared.
-- Heze: the inclusion list parts belong to another layer, and the Heze state transition is covered only where it shares code with Gloas.
+- Heze: EthLib leaves EIP-8483 out of Heze until upstream #2011 is decided, so it cannot read a Heze state or block of the pinned release; the driver stops at Gloas and omits `upgrade_to_heze`.
 - Genesis after Phase 0: EthLib defines it before Altair only, and so does this test.
 - `processExecutionPayload` with an engine that refuses, with transactions, and with execution requests in a payload; `processOperations` with more than one operation in a block (the scenario runs them one by one instead).
 - `SyncCommittee.aggregatePubkeys` on keys that are not on the curve, and a registry with two validators of one key: the generated registries hold distinct valid keys.

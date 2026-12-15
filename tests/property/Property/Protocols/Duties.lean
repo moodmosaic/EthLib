@@ -1,7 +1,6 @@
 import Property.Protocols.Transition
 import EthLib.Consensus.HonestValidator
 import EthLib.Consensus.HonestProposer
-import EthLib.Consensus.InclusionListCommittee
 import EthLib.Consensus.WeakSubjectivity
 import EthLib.Consensus.Gossip.Attestation
 import EthLib.Consensus.Gossip.SyncCommittee
@@ -14,7 +13,7 @@ These are the functions of `validator.md` that take a state.
 
 They are the committee of a validator, the aggregator selection and the sync committee duties.
 
-The committees of Gloas and Heze are here too.
+The payload committees of Gloas are here too.
 
 The earlier rounds compared five committee assignments at the minimal preset, and no other duty.
 
@@ -122,19 +121,6 @@ def duties (world : World) (checks : SignatureChecks) : List (Call world.preset)
           .ofValue showNumbers (getUpcomingProposalSlots s h validator)
         else .absent
       | _ => badArity,
-    numbered "get_inclusion_list_committee" (forksFrom .hegota)
-      [Gen.frequency [(8, genNear), (1, genAccessorEpoch shape)], genOffset] fun _ s f =>
-      match f with
-      | [epoch, offset] =>
-        .ofValue (fun committee => showNumbers committee.toList)
-          (getInclusionListCommittee s (epoch * slotsPerEpoch + offset))
-      | _ => badArity,
-    numbered "get_inclusion_list_committee_assignment" (forksFrom .hegota)
-      [Gen.frequency [(8, genNear), (1, genAccessorEpoch shape)], genMember shape] fun _ s f =>
-      match f with
-      | [epoch, validator] =>
-        .ofValue showOptional (getInclusionListCommitteeAssignment s epoch validator)
-      | _ => badArity,
     ⟨"is_aggregator", allForks,
       (fun numbers proof => numbers ++ [proof]) <$>
         genWord [genNear, genOffset, num (Gen.frequency [(6, Gen.nat (.linear 0 1)),
@@ -204,17 +190,15 @@ def acrossCalls (world : World) (checks : SignatureChecks) : List (Call world.pr
         | _, _ => .broken "EthLib cannot hash or write the state after"
     | _ => badArity⟩]
 
-/-- The two duties on which EthLib leaves the pinned consensus-specs on purpose.
+/-- The duty on which EthLib leaves the pinned consensus-specs on purpose.
 
 The suffix of a name makes the oracle call the pinned function as it is.
 
 EthLib refuses a slot whose sync committee the state does not hold, where the pinned one answers.
 
-EthLib skips an index outside the registry in the custody requirement, where the pinned one fails.
-
-So a property of these calls must fail: findings 4 and 5 of `findings/protocols.md`. -/
+So a property of this call must fail: finding 4 of `findings/protocols.md`. -/
 def pinnedDuties (world : World) (checks : SignatureChecks) : List (Call world.preset) :=
-  ["compute_subnets_for_sync_committee", "get_validators_custody_requirement"].filterMap
+  ["compute_subnets_for_sync_committee"].filterMap
     fun name => ((duties world checks).find? (·.name == name)).map fun call =>
       { call with name := name ++ ":pinned" }
 

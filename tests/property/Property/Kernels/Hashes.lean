@@ -184,7 +184,7 @@ def keccakSponge (oracle : Oracle) : Property IO := propertyM do
     classify "the message is one byte short of a block" (size % rate == rate - 1)
     classify "the message has several blocks" (size ≥ rate)
     let want ← parse (← oracle.ask ["keccak_absorb", toString rate, hex message])
-    lanesOf (Id.run (Keccak.Internal.spongeAbsorb (fun state => pure (Keccak.keccakF state)) rate
+    lanesOf (Id.run (Keccak.Internal.spongeAbsorb (fun state => pure (Keccak.keccakF state)) rate 0x01
       message.size (Keccak.Internal.laneAt message))) === want
     -- One block absorbed at an offset is the exclusive or of the lanes below the rate.
     let state := stateOf want

@@ -71,7 +71,7 @@ def oddTime : String :=
     ("MIN_SEED_LOOKAHEAD", 2), ("MAX_SEED_LOOKAHEAD", 3), ("EPOCHS_PER_ETH1_VOTING_PERIOD", 3),
     ("EPOCHS_PER_HISTORICAL_VECTOR", 24), ("EPOCHS_PER_SLASHINGS_VECTOR", 10),
     ("MIN_EPOCHS_TO_INACTIVITY_PENALTY", 2), ("PTC_SIZE", 6),
-    ("INCLUSION_LIST_COMMITTEE_SIZE", 5), ("MIN_ATTESTATION_INCLUSION_DELAY", 2)]
+    ("MIN_ATTESTATION_INCLUSION_DELAY", 2)]
 
 /-- Every quotient and multiplier of rewards and penalties a different prime.
 
@@ -116,7 +116,7 @@ def tiny : String :=
     ("SYNC_COMMITTEE_SIZE", 4), ("EPOCHS_PER_SYNC_COMMITTEE_PERIOD", 1), ("PTC_SIZE", 2),
     ("EPOCHS_PER_ETH1_VOTING_PERIOD", 1), ("EPOCHS_PER_HISTORICAL_VECTOR", 8),
     ("EPOCHS_PER_SLASHINGS_VECTOR", 4), ("MAX_SEED_LOOKAHEAD", 1),
-    ("MIN_EPOCHS_TO_INACTIVITY_PENALTY", 1), ("INCLUSION_LIST_COMMITTEE_SIZE", 1)]
+    ("MIN_EPOCHS_TO_INACTIVITY_PENALTY", 1)]
 
 /-- The presets that are written out. -/
 def namedPresets : List String :=
@@ -154,7 +154,6 @@ def genDrawnPreset (variants : Nat) : Gen String := do
     ("MIN_EPOCHS_TO_INACTIVITY_PENALTY", pick 13 [1, 2, 4, 7]),
     ("MIN_ATTESTATION_INCLUSION_DELAY", pick 14 [1, 1, 2, 3]),
     ("PTC_SIZE", pick 15 [1, 2, 3, 5, 16, 512]),
-    ("INCLUSION_LIST_COMMITTEE_SIZE", pick 16 [1, 2, 3, 16]),
     ("HYSTERESIS_QUOTIENT", pick 17 [1, 2, 4, 5, 10]),
     ("HYSTERESIS_DOWNWARD_MULTIPLIER", pick 18 [0, 1, 2, 3]),
     ("HYSTERESIS_UPWARD_MULTIPLIER", pick 19 [1, 4, 5, 6, 9]),

@@ -62,8 +62,9 @@ def shuffleAnywhere (oracle : Oracle) : Property IO := propertyM do
     classify "a count above 2^24" (count > 2 ^ 24)
     classify "a count above 2^32" (count > 2 ^ 32)
     classify "no round" (rounds == 0)
-    -- EthLib refuses a count above `2^40`, where the reference has no bound of its own.
-    if count > 2 ^ 40 then got === "error"
+    -- EthLib refuses a count above `2^40` when a round runs; with no round,
+    -- no bucket number is hashed and the reference has no bound of its own.
+    if count > 2 ^ 40 && rounds > 0 then got === "error"
     else
       got === (← oracle.ask ["pp_shuffle", toString rounds, toString count, hex seed,
         ",".intercalate (indices.map toString)])
@@ -91,9 +92,8 @@ def timeAnywhere (oracle : Oracle) : Property IO := propertyM do
   let a ← forAll genUInt64
   let b ← forAll (Gen.choice [genUInt64, UInt64.ofNat <$> Gen.nat (.linear 0 100000)])
   pure do
-    let preset := { Preset.minimal with
-      SLOTS_PER_EPOCH := UInt64.ofNat slots, MAX_SEED_LOOKAHEAD := UInt64.ofNat lookahead,
-      EPOCHS_PER_SYNC_COMMITTEE_PERIOD := UInt64.ofNat period }
+    let preset := setPreset (setPreset (setPreset Preset.minimal "SLOTS_PER_EPOCH" slots)
+      "MAX_SEED_LOOKAHEAD" lookahead) "EPOCHS_PER_SYNC_COMMITTEE_PERIOD" period
     let config := { Config.minimal with SLOT_DURATION_MS := UInt64.ofNat duration }
     let shown {ε : Type} (result : Except ε UInt64) : String :=
       match result with
@@ -144,17 +144,17 @@ def genRequestList (repeated : Bool := false) : Gen (List ByteArray) := do
 A list out of order, with a type twice, an unknown type or an entry without data is refused.
 
 From Gloas EthLib also refuses a list of requests past its limit, as the reference does here.
+Heze is left out because EthLib leaves EIP-8483 out of it until upstream #2011 is decided.
 
-With `pinned` the reference is the pinned function as it is, which has no such limit.
-
-So the property with it must fail: finding 6 of `findings/protocols.md`.
+The pinned release v1.7.0-beta.6 has the same limits (finding 6 of
+`findings/protocols.md`), so both sides refuse.
 
 Its entries repeat one byte: thousands of random bytes shrank for a quarter of an hour. -/
-def requestsDecode (oracle : Oracle) (pinned : Bool := false) : Property IO := propertyM do
+def requestsDecode (oracle : Oracle) : Property IO := propertyM do
   let presetKey ← forAllWith id (Gen.element ["minimal", oddLimits, "mainnet"])
   let (forkName, fork) ← forAllWith (·.1) (Gen.element [("electra", Fork.pectra),
-    ("fulu", .fusaka), ("gloas", .glamsterdam), ("heze", .hegota)])
-  let entries ← forAllWith (fun es => " ".intercalate (es.map hex)) (genRequestList pinned)
+    ("fulu", .fusaka), ("gloas", .glamsterdam)])
+  let entries ← forAllWith (fun es => " ".intercalate (es.map hex)) (genRequestList false)
   pure do
     let preset := (World.ofKeys presetKey "-").preset
     let got := match getExecutionRequests (preset := preset) (fork := fork) entries with
@@ -165,8 +165,7 @@ def requestsDecode (oracle : Oracle) (pinned : Bool := false) : Property IO := p
         | .error _ => "unhashable"
     classify "refused" (got == "error")
     classify "some requests" (got != "error" && !entries.isEmpty)
-    let command := if pinned then "pp_requests_pinned" else "pp_requests"
-    got === (← oracle.ask ([command, forkName, presetKey] ++ entries.map hex))
+    got === (← oracle.ask (["pp_requests", forkName, presetKey] ++ entries.map hex))
 
 /-- The properties of the helpers that need no state. -/
 def pureProperties (oracle : Oracle) (cases : Nat) : List (String × Property IO) := [
