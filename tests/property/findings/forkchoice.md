@@ -2,8 +2,8 @@
 
 The driver is `Property/ForkChoice.lean`, with its modules under `Property/ForkChoice/`.
 The oracle is `oracle/forkchoice.py`, with `oracle/forkchoice_store.py`, `oracle/forkchoice_lightclient.py` and `oracle/forkchoice_helpers.py`.
-The reference is the executable pyspec of consensus-specs at the commit that `tests/sources.toml` pins (`36888ee8`, v1.7.0-beta.5), with the minimal preset and BLS switched off on both sides.
-It is the release `eth-consensus-specs==1.7.0b5` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which an install from the commit does not.
+The reference is the executable pyspec of consensus-specs at the commit that `tests/sources.toml` pins (`dbc6c68e`, v1.7.0-beta.6), with the minimal preset and BLS switched off on both sides.
+It is the release `eth-consensus-specs==1.7.0b6` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which an install from the commit does not.
 It runs on `eth-ssz-specs` 0.2.0, from ssz-specs at `ce349963`, which `tests/sources.toml` pins too; the release declares `eth-ssz-specs==0.1.0`, and the vectors of consensus-specs are generated on 0.1.0.
 
 ```bash
@@ -253,8 +253,7 @@ HEDGEHOG_ONLY="that of the text" lake exe forkchoice-property 300
 
 - Gloas in depth: the machine runs at gloas, but no block carries payload attestations, bids of builders, execution requests or blobs, so `notifyPtcMessages`, the payload timeliness and data availability majorities (`ptcMajority`, `shouldExtendPayload`) with more than a few votes, `HonestBuilder.lean` and the gossip of bids and proposer preferences are not reached.
   A run at gloas rarely justifies an epoch, since a `chain` fills fewer votes there.
-- Heze: the inclusion list store, `onInclusionList`, `InclusionList*.lean` and its gossip.
-  The pyspec has it, and the oracle would need one more builder.
+- Heze: inclusion lists were dropped upstream by #6366 and are not in the driver or the oracle.
 - Fast confirmation (`FastConfirmation.lean`) and optimistic sync (`Optimistic.lean`, `OptimisticSync.lean`): the pyspec has both, and they would be further fields of the view.
 - Gossip of sync committee messages and contributions, voluntary exits, proposer slashings, BLS changes, blob and column sidecars: no command builds them.
 - Signatures: BLS is off on both sides, so no signing root or domain is checked here, and `isAggregator` always selects in the minimal preset (the modulo is 1).

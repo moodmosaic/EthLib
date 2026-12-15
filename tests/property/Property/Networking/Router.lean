@@ -382,6 +382,17 @@ instance : Command Graft World Unit IO where
       let w := { w with router := s }.setBackoff c.topic c.peer extended
       invariants w
       pure w
+    else if (standing (peer c.peer)).negative then
+      -- Score Thresholds: a peer with a negative score stays out of the mesh,
+      -- gets a PRUNE with the pruning backoff and no peers, and has its backoff raised.
+      showControl out.control ===
+        [s!"{c.peer} PRUNE {c.topic} {(choices w.flood).pruneBackoffS}"]
+      showEvents out.events === []
+      after === mesh
+      let w := { w with router := s }.raiseBackoff c.topic c.peer
+        (w.now + (choices w.flood).pruneBackoffS.toNat * 1000)
+      invariants w
+      pure w
     else
       showControl out.control === []
       -- v1.1, outbound quotas: at D_high or above, only an outbound peer is accepted.

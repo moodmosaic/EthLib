@@ -234,7 +234,6 @@ engine_newPayloadV4 engine_getPayloadV4
 engine_getPayloadV5 engine_getBlobsV2 engine_getBlobsV3
 engine_newPayloadV5 engine_getPayloadV6 engine_getPayloadBodiesByHashV2
 engine_getPayloadBodiesByRangeV2 engine_forkchoiceUpdatedV4 engine_getBlobsV4
-engine_newPayloadV6 engine_getInclusionListV1 engine_forkchoiceUpdatedV5
 engine_getClientVersionV1
 """.split()
 
