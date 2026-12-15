@@ -1,7 +1,7 @@
 """The duties of a validator for the consensus oracle: calls that take a state and numbers."""
 
 # `consensus_ops.py` knows a call by its name in one of four sets.
-# The calls of `validator.md` and of the committees of Gloas and Heze have the same shapes.
+# The calls of `validator.md` and of the committees of Gloas have the same shapes.
 # Each shape is a state, then numbers.
 # A call that takes a slot gets it as an epoch and a place in the epoch, as there.
 #
@@ -22,10 +22,9 @@ NUMBER_READERS = {
     "is_assigned_to_sync_committee",
     "get_ptc_assignment",
     "get_upcoming_proposal_slots",
-    "get_inclusion_list_committee_assignment",
 }
 READERS = {"compute_weak_subjectivity_period"}
-SLOT_READERS = {"get_ptc", "get_inclusion_list_committee"}
+SLOT_READERS = {"get_ptc"}
 
 ops.READERS |= READERS
 
@@ -101,9 +100,8 @@ def prepare(spec, fork, state, call, words):
         return "-", lambda: spec.is_sync_committee_aggregator(proof)
     if call == "get_validators_custody_requirement" and hasattr(spec, call):
         indices = [spec.ValidatorIndex(i) for i in ops.numbers(words[0])] if words else []
-        # The pinned text fails on an index outside the registry, and consensus-specs#5918 skips it.
-        # That change came after the pinned release, and EthLib follows it, as does this reference.
-        known = indices if pinned else [i for i in indices if i < len(state.validators)]
+        # The v1.7.0-beta.6 release skips an index outside the registry (#5918), as EthLib does.
+        known = [i for i in indices if i < len(state.validators)]
         return "-", lambda: spec.get_validators_custody_requirement(state, known)
     if call == "process_payload_attestation" and hasattr(spec, call):
         seed, kind = ops.numbers(words[0])

@@ -237,9 +237,7 @@ def upgrade (name : String) (forkName : String) (fork : Fork)
   ⟨name, [(forkName, fork)], pure [], fun at_ s _ _ =>
     if same : at_ = fork then run (same ▸ s) |> (same ▸ ·) else .absent⟩
 
-/-- A state to upgrade: any state, or one of settled validators with its deposit contract drained.
-
-The upgrade to Heze refuses a state that still has deposits of the contract to process. -/
+/-- A state to upgrade: any state, or one of settled validators with its deposit contract drained. -/
 def genUpgradeState : Gen (List String) :=
   Gen.frequency [(1, genState), (1, genOperationState),
     (2, (· ++ ["drsi=same"]) <$> genOperationState)]
@@ -261,8 +259,6 @@ def upgrades : List Call := [
     upgraded (upgradeToElectra Config.minimal s),
   upgrade "upgrade_to_fulu" "electra" .pectra fun s => upgraded (upgradeToFulu Config.minimal s),
   upgrade "upgrade_to_gloas" "fulu" .fusaka fun s =>
-    upgraded (upgradeToGloas Config.minimal checks s),
-  upgrade "upgrade_to_heze" "gloas" .glamsterdam fun s =>
-    upgraded (upgradeToHeze Config.minimal s)]
+    upgraded (upgradeToGloas Config.minimal checks s)]
 
 end ConsensusProperty

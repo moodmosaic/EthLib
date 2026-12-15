@@ -80,9 +80,8 @@ def time(slots, lookahead, period, duration, name, a, b):
         spec.config = config
 
 
-# From Gloas the pinned text gives the lists of requests no limit, and checks their counts later.
-# consensus-specs#5642 gives four of them a limit that decoding enforces.
-# That change came after the pinned release, and EthLib follows it, as does this reference.
+# From Gloas consensus-specs v1.7.0-beta.6 gives four request lists a limit in their type.
+# Decoding enforces that limit (consensus-specs#5856), as EthLib does.
 LIMITS = {
     "withdrawals": "MAX_WITHDRAWAL_REQUESTS_PER_PAYLOAD",
     "consolidations": "MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD",
@@ -107,9 +106,6 @@ def answer(words):
     match words:
         case ["pp_requests", fork, preset, *items]:
             return requests(fork, preset, items)
-        case ["pp_requests_pinned", fork, preset, *items]:
-            # The pinned function as it is, for the findings group.
-            return requests(fork, preset, items, limited=False)
         case ["pp_shuffle", rounds, count, seed, indices]:
             wanted = [int(i) for i in indices.split(",")] if indices != "-" else []
             return shuffle(int(rounds), int(count), bytes.fromhex(seed), wanted)

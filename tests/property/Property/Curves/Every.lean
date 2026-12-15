@@ -315,7 +315,7 @@ def anyDomain : Property IO := pureIO do
   let k ← forAll (Gen.nat (.constant 0 7))
   let n := 2 ^ k
   let poly ← forAll (KzgPoly.genPoly (.constant 0 n))
-  let domain := rootsOfUnityBrp n
+  let domain := rootsOfUnityBrp (2 ^ k) (BitReversal.isBitReversalSize_two_pow k)
   let inside ← forAll (Gen.nat (.constant 0 (n - 1)))
   let z ← forAll (Gen.frequency [(2, pure (domain[inside]!.val)), (3, KzgPoly.genCoeff)])
   let values := domain.map fun d => Fr.ofNat (KzgPoly.horner poly d.val)

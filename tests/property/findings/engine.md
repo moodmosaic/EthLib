@@ -91,7 +91,7 @@ The table above has the new names of the definitions; these are the changes of a
 
 ## Not covered
 
-- `engine_newPayloadV6`, `engine_forkchoiceUpdatedV5` and `engine_getInclusionListV1` of `bogota.md`, which EthLib defines since #3661, #3667, #3669 and #3671: their names are in the list of methods, and nothing else of them is tested. The cases stop at version 5 of `engine_newPayload` and at version 4 of `engine_forkchoiceUpdated`.
+- `engine_newPayloadV6`, `engine_forkchoiceUpdatedV5` and `engine_getInclusionListV1`: upstream #6366 dropped them in the 2026-12-15 rebase, as the Bogotá document defines them for EIP-7805 only. The cases stop at version 5 of `engine_newPayload` and at version 4 of `engine_forkchoiceUpdated`.
 - `Engine/Node.lean`, the execution node of #3674 and the pull requests after it (its known blocks, `ACCEPTED` for a payload off the canonical chain, the stored builds): the node of the scenario here is the test's own, over `newPayloadWithoutState`, `forkchoiceUpdatedCall` and `getPayload`.
 - `newPayloadOnChain`, `passesTerminalCheck`, `buildPayload`, `buildPayloadOnChain`, `executionEngine`: they need a `BlockChain` with a real state and a block that passes the state transition; no fixture.
 - `PreparePayload.lean`: needs a `BeaconState`; `getPowBlockAtTerminalTotalDifficulty` could be compared with eth2spec and was read against the Bellatrix validator guide only.
