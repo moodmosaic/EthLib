@@ -1,14 +1,14 @@
 # The references of the protocols driver.
 # The oracle also reads consensus.py, consensus_ops.py and forkchoice_store.py, so it needs what
 # requirements-consensus.txt and requirements-forkchoice.txt list, which is repeated here.
-# eth-consensus-specs 1.7.0b5 is consensus-specs at 36888ee8, which tests/sources.toml pins.
+# eth-consensus-specs 1.7.0b6 is consensus-specs at dbc6c68e, which tests/sources.toml pins.
 # The release has the modules of each fork, and an install from the commit has none.
 # It declares eth-ssz-specs 0.1.0, and EthLib pins ssz-specs at v0.2.0, so this file overrides it:
 #     uv pip install --python .venv/bin/python -r oracle/requirements-protocols.txt \
 #         --override oracle/requirements-protocols.txt
 blake3==1.0.11
 cytoolz==1.2.0
-eth-consensus-specs==1.7.0b5
+eth-consensus-specs==1.7.0b6
 eth-hash==0.8.0
 eth-ssz-specs @ git+https://github.com/ethereum/ssz-specs@ce349963b90f029d510a28279b5042ed199c3bc6
 eth-typing==6.0.0

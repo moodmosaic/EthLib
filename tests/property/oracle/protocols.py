@@ -48,7 +48,6 @@ import protocols_duties as duties  # noqa: E402
 import protocols_forkchoice as forkchoice  # noqa: E402
 import protocols_gossip as gossip  # noqa: E402
 import protocols_light as light  # noqa: E402
-import protocols_lists as lists  # noqa: E402
 import protocols_optimistic as optimistic  # noqa: E402
 import protocols_pure as pure  # noqa: E402
 import protocols_spec as presets  # noqa: E402
@@ -129,8 +128,6 @@ def on(fork, preset, config, signatures, call, data, words):
 def answer(words):
     if words[0].startswith("pp_"):
         return pure.answer(words)
-    if words[0].startswith("pi_"):
-        return lists.answer(words)
     if words[0].startswith("po_"):
         real.use("off", ops, base, STAND_IN)
         if words[0] == "po_init":

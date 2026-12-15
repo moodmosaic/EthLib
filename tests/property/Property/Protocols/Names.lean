@@ -36,7 +36,11 @@ def setPreset (preset : Preset) (name : String) (value : Nat) : Preset :=
   | "MAX_EFFECTIVE_BALANCE" => { preset with MAX_EFFECTIVE_BALANCE := v }
   | "EFFECTIVE_BALANCE_INCREMENT" => { preset with EFFECTIVE_BALANCE_INCREMENT := v }
   | "MIN_ATTESTATION_INCLUSION_DELAY" => { preset with MIN_ATTESTATION_INCLUSION_DELAY := v }
-  | "SLOTS_PER_EPOCH" => { preset with SLOTS_PER_EPOCH := v }
+  | "SLOTS_PER_EPOCH" =>
+    if h : v ≠ 0 then
+      let p := { preset with SLOTS_PER_EPOCH := v, SLOTS_PER_EPOCH_ne_zero := h }
+      { p with UPDATE_TIMEOUT := v * preset.EPOCHS_PER_SYNC_COMMITTEE_PERIOD }
+    else preset
   | "MIN_SEED_LOOKAHEAD" => { preset with MIN_SEED_LOOKAHEAD := v }
   | "MAX_SEED_LOOKAHEAD" => { preset with MAX_SEED_LOOKAHEAD := v }
   | "EPOCHS_PER_ETH1_VOTING_PERIOD" => { preset with EPOCHS_PER_ETH1_VOTING_PERIOD := v }
@@ -63,7 +67,11 @@ def setPreset (preset : Preset) (name : String) (value : Nat) : Preset :=
   | "PROPORTIONAL_SLASHING_MULTIPLIER_ALTAIR" =>
     { preset with PROPORTIONAL_SLASHING_MULTIPLIER_ALTAIR := v }
   | "SYNC_COMMITTEE_SIZE" => { preset with SYNC_COMMITTEE_SIZE := v }
-  | "EPOCHS_PER_SYNC_COMMITTEE_PERIOD" => { preset with EPOCHS_PER_SYNC_COMMITTEE_PERIOD := v }
+  | "EPOCHS_PER_SYNC_COMMITTEE_PERIOD" =>
+    if h : v ≠ 0 then
+      let p := { preset with EPOCHS_PER_SYNC_COMMITTEE_PERIOD := v, EPOCHS_PER_SYNC_COMMITTEE_PERIOD_ne_zero := h }
+      { p with UPDATE_TIMEOUT := preset.SLOTS_PER_EPOCH * v }
+    else preset
   | "MIN_SYNC_COMMITTEE_PARTICIPANTS" => { preset with MIN_SYNC_COMMITTEE_PARTICIPANTS := v }
   | "INACTIVITY_PENALTY_QUOTIENT_BELLATRIX" =>
     { preset with INACTIVITY_PENALTY_QUOTIENT_BELLATRIX := v }
@@ -112,8 +120,6 @@ def setPreset (preset : Preset) (name : String) (value : Nat) : Preset :=
   | "MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD" =>
     { preset with MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD := v }
   | "MAX_BUILDERS_PER_WITHDRAWALS_SWEEP" => { preset with MAX_BUILDERS_PER_WITHDRAWALS_SWEEP := v }
-  | "INCLUSION_LIST_COMMITTEE_SIZE" => { preset with INCLUSION_LIST_COMMITTEE_SIZE := v }
-  | "MAX_SIGNED_INCLUSION_LIST_SIZE" => { preset with MAX_SIGNED_INCLUSION_LIST_SIZE := v }
   | _ => preset
 
 /-- The names of the values of a preset. -/
@@ -147,8 +153,7 @@ def presetNames : List String := [
   "MAX_PENDING_DEPOSITS_PER_EPOCH", "KZG_COMMITMENTS_INCLUSION_PROOF_DEPTH",
   "FIELD_ELEMENTS_PER_CELL", "PTC_SIZE", "MAX_PAYLOAD_ATTESTATIONS",
   "MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD", "MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD",
-  "MAX_BUILDERS_PER_WITHDRAWALS_SWEEP", "INCLUSION_LIST_COMMITTEE_SIZE",
-  "MAX_SIGNED_INCLUSION_LIST_SIZE"]
+  "MAX_BUILDERS_PER_WITHDRAWALS_SWEEP"]
 
 /-- A fork version from a number: its four bytes, the most significant first. -/
 def versionOf (value : Nat) : Version :=
@@ -203,7 +208,6 @@ def setConfig (config : Config) (name : String) (value : Nat) : Config :=
   | "CONTRIBUTION_DUE_BPS_GLOAS" => { config with CONTRIBUTION_DUE_BPS_GLOAS := v }
   | "PAYLOAD_DUE_BPS" => { config with PAYLOAD_DUE_BPS := v }
   | "PAYLOAD_ATTESTATION_DUE_BPS" => { config with PAYLOAD_ATTESTATION_DUE_BPS := v }
-  | "INCLUSION_LIST_DUE_BPS" => { config with INCLUSION_LIST_DUE_BPS := v }
   | "INACTIVITY_SCORE_BIAS" => { config with INACTIVITY_SCORE_BIAS := v }
   | "INACTIVITY_SCORE_RECOVERY_RATE" => { config with INACTIVITY_SCORE_RECOVERY_RATE := v }
   | "EJECTION_BALANCE" => { config with EJECTION_BALANCE := v }
@@ -245,11 +249,6 @@ def setConfig (config : Config) (name : String) (value : Nat) : Config :=
   | "MIN_EPOCHS_FOR_DATA_COLUMN_SIDECARS_REQUESTS" =>
     { config with MIN_EPOCHS_FOR_DATA_COLUMN_SIDECARS_REQUESTS := v }
   | "MAX_REQUEST_PAYLOADS" => { config with MAX_REQUEST_PAYLOADS := v }
-  | "MAX_REQUEST_INCLUSION_LIST" => { config with MAX_REQUEST_INCLUSION_LIST := v }
-  | "MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS" =>
-    { config with MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS := v }
-  | "MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST" =>
-    { config with MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST := v }
   | "CONFIRMATION_BYZANTINE_THRESHOLD" => { config with CONFIRMATION_BYZANTINE_THRESHOLD := v }
   | "EPOCHS_PER_SUBNET_SUBSCRIPTION" => { config with EPOCHS_PER_SUBNET_SUBSCRIPTION := v }
   | "SUBNETS_PER_NODE" => { config with SUBNETS_PER_NODE := v }

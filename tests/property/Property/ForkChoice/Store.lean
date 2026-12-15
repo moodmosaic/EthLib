@@ -221,8 +221,8 @@ def sources (fork : Fork) : BlockSources P fork where
   powBlock _ := none
   blobsAndProofs _ := some (#[], #[])
   columns _ := some #[]
+  sampled _ := []
   setup := noSetup
-  inclusionListSatisfied _ _ := true
 
 /-- A root in hexadecimal. -/
 def rootHex (root : Root) : String := hex ⟨root.toArray⟩

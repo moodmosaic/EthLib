@@ -142,14 +142,18 @@ def domains : Property IO := pureIO do
   BitReversal.reverseBits n (2 ^ bits) === reverseModel n bits
   let small := min bits 8
   let seq := Array.range (2 ^ small)
-  (BitReversal.bitReversalPermutation seq).toList ===
+  (BitReversal.bitReversalPermutation seq (by
+      rw [Array.size_range]
+      exact BitReversal.isBitReversalSize_two_pow small)).toList ===
     (List.range (2 ^ small)).map (reverseModel · small)
-  let order ← forAll (Gen.element [1, 2, 64, 128, 4096, 8192])
+  let k ← forAll (Gen.element [0, 1, 6, 7, 12, 13])
+  let order := 2 ^ k
   let i ← forAll (Gen.nat (.constant 0 (order - 1)))
   let roots := computeRootsOfUnity order
   roots.size === order
   roots[i]!.val === modPow r 7 ((r - 1) / order * i)
-  (rootsOfUnityBrp order)[i]!.val === modPow r 7 ((r - 1) / order * reverseModel i order.log2)
+  (rootsOfUnityBrp order (BitReversal.isBitReversalSize_two_pow k))[i]!.val ===
+    modPow r 7 ((r - 1) / order * reverseModel i order.log2)
   -- A coset of a cell is a block of 64 points of the bit-reversed domain of 8192.
   let cell ← forAll (Gen.frequency [(4, Gen.nat (.constant 0 127)), (1, Gen.element [0, 127]),
       (1, Gen.element [128, 129, 8192])])
@@ -187,8 +191,8 @@ def evaluationForm : Property IO := pureIO do
     (3, genCoeff)])
   let short ← forAll (Gen.frequency [(8, pure 4096), (1, Gen.element [0, 4095, 4097])])
   let domain := rootsOfUnityBrp 4096
-  let values := (domain.map fun d => Fr.ofNat (horner p d.val)).extract 0 short
-  let values := values ++ Array.replicate (short - values.size) Fr.zero
+  let base := (domain.map fun d => Fr.ofNat (horner p d.val)).extract 0 short
+  let values := base ++ Array.replicate (short - base.size) Fr.zero
   classify "the point is in the domain, so the value is an entry" (modPow r z 4096 == 1)
   classify "the point is outside the domain, the barycentric formula" (modPow r z 4096 != 1 &&
     short == 4096)
@@ -201,9 +205,13 @@ def evaluationForm : Property IO := pureIO do
     y.val === horner p z
   | .error _ => ensure (short != 4096) "a polynomial of 4096 values is refused"
   -- The coefficient form of the values is the polynomial.
-  if short == 4096 then
-    ensure (samePoly (ofFr
-        (polynomialEvalToCoeff values)) p) "the inverse FFT gives another polynomial"
+  if hshort : short = Kzg.Constants.FIELD_ELEMENTS_PER_BLOB then
+    have hsize : values.size = Kzg.Constants.FIELD_ELEMENTS_PER_BLOB := by
+      have hbase : base.size = Kzg.Constants.FIELD_ELEMENTS_PER_BLOB := by
+        simp [base, domain, hshort, Kzg.Constants.FIELD_ELEMENTS_PER_BLOB]
+      simp [values, hbase, hshort]
+    ensure (samePoly (ofFr (polynomialEvalToCoeff values hsize)) p)
+      "the inverse FFT gives another polynomial"
 
 /-- The polynomial of a cell takes the cell's values on its coset. -/
 def cosets : Property IO := pureIO do

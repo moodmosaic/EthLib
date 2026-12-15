@@ -553,9 +553,7 @@ def upgrade {preset : Preset} (name : String) (forkName : String) (fork : Fork)
   ⟨name, [(forkName, fork)], pure [], fun at_ s _ _ =>
     if same : at_ = fork then run (same ▸ s) |> (same ▸ ·) else .absent⟩
 
-/-- A state to upgrade: any state, or one of settled validators with its deposit contract drained.
-
-The upgrade to Heze refuses a state that still has deposits of the contract to process. -/
+/-- A state to upgrade: any state, or one of settled validators with its deposit contract drained. -/
 def genUpgradeState (shape : Shape) : Gen (List String) :=
   Gen.frequency [(1, genState shape), (1, genOperationState shape),
     (2, (· ++ ["drsi=same"]) <$> genOperationState shape)]
@@ -579,8 +577,6 @@ def upgrades (world : World) (checks : SignatureChecks) : List (Call world.prese
     upgraded (upgradeToElectra world.config s),
   upgrade "upgrade_to_fulu" "electra" .pectra fun s => upgraded (upgradeToFulu world.config s),
   upgrade "upgrade_to_gloas" "fulu" .fusaka fun s =>
-    upgraded (upgradeToGloas world.config checks s),
-  upgrade "upgrade_to_heze" "gloas" .glamsterdam fun s =>
-    upgraded (upgradeToHeze world.config s)]
+    upgraded (upgradeToGloas world.config checks s)]
 
 end ProtocolsProperty

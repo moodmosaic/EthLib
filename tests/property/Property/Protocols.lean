@@ -4,7 +4,6 @@ import Property.Protocols.Light
 import Property.Protocols.Gossip
 import Property.Protocols.Confirmation
 import Property.Protocols.Optimistic
-import Property.Protocols.Lists
 import Property.Protocols.Pure
 
 /-!
@@ -92,24 +91,17 @@ def main (args : List String) : IO UInt32 := do
       (s!"the optimistic store follows the guide at {name} (madhouse)",
         (OptimisticProperty.madhouse fork name oracle long).withTests cases))]
   let groups := groups ++ [
-    ("pure", pureProperties oracle cases),
-    ("lists", [("the store of inclusion lists follows consensus-specs (madhouse)",
-      (ListsProperty.madhouse oracle long).withTests cases)])]
-  -- EthLib leaves the pinned consensus-specs on purpose in three places.
-  --
-  -- There the other groups compare with a reference that was given EthLib's choice.
-  --
-  -- These properties compare with the pinned function as it is, so each must fail.
+    ("pure", pureProperties oracle cases)]
+  -- The pinned consensus-specs carries the two post-release fixes EthLib also has, so
+  -- only the sync committee refusal remains a deliberate difference.  The other groups
+  -- compare with a reference given EthLib's choice there; this property compares with
+  -- the pinned function as it is and must fail.
   let pinned (index : Nat) : Property IO :=
     (callProperty oracle worlds "standin" standIn pinnedDuties index
       (filled genBlockState)).withTests (max cases 300)
-  -- About one list of typed requests in eighty passes a limit, so that property runs longer.
   let groups := groups ++ [
     ("findings", [
-      ("compute_subnets_for_sync_committee is the pinned function, at any slot", pinned 0),
-      ("get_validators_custody_requirement is the pinned function, at any index", pinned 1),
-      ("the requests of a list of typed requests are those of the pinned function",
-        (requestsDecode oracle (pinned := true)).withTests (max cases 1000))])]
+      ("compute_subnets_for_sync_committee is the pinned function, at any slot", pinned 0)])]
   let mut ok := true
   for (name, properties) in groups do
     if only.all (·.contains name) then
