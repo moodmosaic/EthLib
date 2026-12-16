@@ -482,6 +482,10 @@ def estimate(fork, headers, index, accounts, request, gas):
     except RefusedError as refused:
         return f"error {refused}|-"
     high = made.block.gas_limit if made.request.gas is None else made.request.gas
+    # EIP-7825 caps the search at 2^24 from Osaka up to Glamsterdam, not including
+    # Glamsterdam where EIP-8037 replaces it.
+    if made.has("fusaka") and not made.has("glamsterdam"):
+        high = min(16777216, high)
     first, completes = made.answer(high)
     if not completes:
         return first

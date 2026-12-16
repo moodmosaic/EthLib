@@ -214,6 +214,19 @@ What follows is the finding as it was made.
 - A total difficulty changed at the first block of a file breaks the second.
 - The command that adds a block moved the state in `next` only; see the notes below.
 
+## What moved with upstream master of 2026-12-16
+
+No property was removed.  The models follow two changes in the RPC rules:
+
+- `eth_getStorageValues` rejects a request whose lists of keys are all
+  empty (#6423).  `oracle/rpc_state.py` refuses it with code -32602.
+- `eth_estimateGas` caps the gas it requests at `2^24` from Fusaka up
+  to Glamsterdam, where EIP-8037 replaces EIP-7825 (#6432).
+  `oracle/rpc_call.py` caps the search the same way.
+
+`rpc-property 100` exits 0 with both changes; the two findings above
+still fail as designed.
+
 ## What moved with upstream master of 2026-12-11
 
 No property was removed.

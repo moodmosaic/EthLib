@@ -119,6 +119,8 @@ def call(state, method, params):
         requests, rest = params[0], params[1:]
         if not isinstance(requests, dict) or not requests:
             raise RefusedError("-32602")
+        if all(isinstance(keys, list) and not keys for keys in requests.values()):
+            raise RefusedError("-32602")
         out = {}
         for name, keys in requests.items():
             address = address_of(name)
