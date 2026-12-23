@@ -220,6 +220,7 @@ def fileVerdict {α : Type} : Except E2store.E2storeError α → String
   | .error (.noVersion _) => "no version"
   | .error (.versionData _) => "version with data"
   | .error (.indexSize _) => "index size"
+  | .error (.startTooLarge _) => "start too large"
 
 /-- Decode the file and compare it with the model and with the reference. -/
 structure CheckFile where
