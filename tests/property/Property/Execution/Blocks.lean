@@ -485,7 +485,7 @@ def genReceiptBytes (forks : List (Fork × String)) : Gen ((Fork × String) × B
   let item := Item.list [outcome, gas, .bytes bloomBytes, .list (logs.map logItem)]
   let mutations ← Gen.frequency [(3, pure []), (1, Gen.list (.constant 1 2) genMutation)]
   let types := (List.range 5).filter fun type =>
-    type = 0 ∨ (Execution.Transactions.typeFork (UInt8.ofNat type)).any (· ≤ fork.1)
+    type = 0 ∨ (typeFork (UInt8.ofNat type)).any (· ≤ fork.1)
   let type ← Gen.frequency [(8, Gen.element types.reverse), (1, Gen.nat (.constant 0 5)),
     (1, Gen.element [5, 0x7f, 0x80, 0xbf])]
   let payload := enc (mutateAll mutations item)
@@ -500,7 +500,7 @@ def describeReceipt (fork : Fork) (bytes : ByteArray) : String :=
       | .postState _ root => hexV root
       | .status _ succeeded => toString succeeded
     let hash := orError ((fun encoded => hexV (keccak256 encoded)) <$> Codec.encode r)
-    s!"ok {type} {outcome} {r.cumulativeGasUsed} {r.logs.length} {hash}"
+    s!"ok {type.toByte} {outcome} {r.cumulativeGasUsed} {r.logs.length} {hash}"
 
 /-- EthLib and execution-specs agree on the bytes of a receipt.
 

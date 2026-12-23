@@ -40,12 +40,9 @@ def sameRuleForks : List (Fork × String) := [
 /-- The forks that the released reference answers for: its own 20, and the four beside them. -/
 def releaseForks : List (Fork × String) := eelsForks ++ sameRuleForks
 
-/-- The forks that no release of execution-specs has, each with its name there.
-
-Hegotá is Bogota there, which has no rule of its own yet. -/
+/-- The forks that no release of execution-specs has, each with its name there. -/
 def lateForks : List (Fork × String) := [
-  (.bpo3, "bpo3"), (.bpo4, "bpo4"), (.bpo5, "bpo5"), (.glamsterdam, "amsterdam"),
-  (.hegota, "bogota")]
+  (.bpo3, "bpo3"), (.bpo4, "bpo4"), (.bpo5, "bpo5"), (.glamsterdam, "amsterdam")]
 
 /-- The reference processes: the release, and the later revision where it is installed. -/
 structure Oracles where
@@ -62,6 +59,10 @@ def Oracles.forks (oracles : Oracles) : List (Fork × String) :=
 def Oracles.at (oracles : Oracles) (fork : Fork × String) : Oracle :=
   if lateForks.any fun late => late.1 == fork.1 then oracles.late.getD oracles.main
   else oracles.main
+
+/-- The fork that adds the transactions of a type byte, or none for a byte of no type. -/
+def typeFork (type : UInt8) : Option Fork :=
+  (Execution.Transactions.TxType.ofByte? type).map (·.since)
 
 /-- The family of a fork: the forks between two changes of the formats that this driver reads. -/
 def forkFamily (fork : Fork) : String :=
