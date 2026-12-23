@@ -77,6 +77,9 @@ def main (args : List String) : IO UInt32 := do
     ("a proof of a trie built node by node shows what its nodes say",
       (forgedProof oracle).withTests cases),
     ("a proof whose path meets an item that is no node is refused", brokenNode.withTests cases),
+    ("a child at the edge of 32 bytes is read as Appendix D holds it", edgeChild.withTests cases),
+    ("a leaf at the edge of 32 bytes is held as py-trie holds it",
+      (edgeLeaf oracle).withTests cases),
     ("the empty proof shows absence in the empty trie", (emptyTrieProof oracle).withTests cases),
     ("a range of a trie is accepted exactly when it is true",
       (rangeProof oracle).withTests cases)] selection

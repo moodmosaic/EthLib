@@ -364,6 +364,8 @@ py-trie lists every node on the path, and EthLib the ones that their parent hold
 
 So the oracle keeps those of py-trie.
 
+py-trie also reads the proof of EthLib, and where it answers it gives the same.
+
 Half the tries are secured: their keys are hashed, so every path has 64 nibbles. -/
 def trieProof (oracle : Oracle) : Property IO := propertyM do
   let secured ← forAll Gen.bool
@@ -389,6 +391,10 @@ def trieProof (oracle : Oracle) : Property IO := propertyM do
     | .ok r => proofAnswer (verifyProof keccak256 r secured key proof) ===
         (if truth.isEmpty then "absent" else hex truth)
     | .error _ => failWith "no root"
+    -- py-trie reads the proof of EthLib; it raises on a key that ends inside an extension.
+    let reference ← oracle.ask (["trieverify", rootHash, hex (wire key)] ++ proof.map hex)
+    coverMin 25 "py-trie reads the proof of EthLib" (reference != "error")
+    if reference ≠ "error" then reference === (if truth.isEmpty then "absent" else hex truth)
 
 /-- A change of a proof. -/
 inductive ProofChange where
@@ -402,6 +408,8 @@ inductive ProofChange where
   | byte (index position : Nat) (value : UInt8)
   /-- The nodes of the proof of another key, in place of the tail. -/
   | graft (keep : Nat)
+  /-- A node of no trie, a leaf of two bytes, added at an index. -/
+  | stranger (index : Nat)
   deriving Repr
 
 /-- A change of a proof, at an index that is reduced modulo the length. -/
@@ -410,7 +418,7 @@ def genProofChange : Gen ProofChange :=
   Gen.choice [ProofChange.drop <$> index, ProofChange.repeated <$> index,
     ProofChange.node <$> index <*> genMutation,
     ProofChange.byte <$> index <*> Gen.nat (.constant 0 600) <*> genByte,
-    ProofChange.graft <$> index]
+    ProofChange.graft <$> index, ProofChange.stranger <$> index]
 
 /-- The proof after a change; `other` is the proof of another key. -/
 def ProofChange.apply (proof other : List ByteArray) : ProofChange → List ByteArray
@@ -428,6 +436,9 @@ def ProofChange.apply (proof other : List ByteArray) : ProofChange → List Byte
     if j = i % proof.length ∧ 0 < encoded.size then encoded.set! (position % encoded.size) value
     else encoded
   | .graft keep => proof.take (keep % (proof.length + 1)) ++ other.drop (keep % (other.length + 1))
+  | .stranger i =>
+    let i := i % (proof.length + 1)
+    proof.take i ++ [⟨#[0xc2, 0x20, 0x07]⟩] ++ proof.drop i
 
 /-- A proof that EthLib accepts gives the value of the key in the trie, whatever was done to it.
 
@@ -436,6 +447,11 @@ The proofs are those of a key, changed:
 - A node dropped, repeated or rewritten.
 - A byte changed.
 - The tail of the proof of another key.
+- A node of no trie added.
+
+One case in five checks the proof against the root of the trie after one more write.
+
+The value that EthLib then accepts must be the value of the key in that other trie.
 
 A proof that still reads the trie's nodes may be accepted, and then it must not lie.
 
@@ -448,10 +464,15 @@ def trieProofSound (oracle : Oracle) : Property IO := propertyM do
   let asked ← forAllWith hex (Gen.frequency [(3, pure key), (1, pure otherKey),
     (1, genKeyIn style)])
   let changes ← forAll (Gen.list (.constant 0 2) genProofChange)
+  let later ← forAllWith showWrites (Gen.frequency [(4, pure []),
+    (1, Gen.list (.singleton 1) (Gen.zip keys genValueOrNone))])
   pure do
+    -- The proofs are of the trie of the writes, and the root is of the trie after one more.
+    let proved := trieOf false writes
+    let writes := writes ++ later
     let trie := trieOf false writes
-    let proof := (getProof keccak256 trie key).toOption.getD []
-    let other := (getProof keccak256 trie otherKey).toOption.getD []
+    let proof := (getProof keccak256 proved key).toOption.getD []
+    let other := (getProof keccak256 proved otherKey).toOption.getD []
     let changed := changes.foldl (fun proof change => change.apply proof other) proof
     annotate s!"proof {" ".intercalate (changed.map hex)}"
     let .ok r := root keccak256 trie | failWith "no root"
@@ -461,6 +482,10 @@ def trieProofSound (oracle : Oracle) : Property IO := propertyM do
     labelTrie trie
     labelPath trie asked
     label s!"changes: {changes.length}"
+    coverMin 4 "the root is of another trie than the proof"
+      (orError (hexV <$> root keccak256 proved) != hexV r)
+    classify "one more write, and the same root" (!later.isEmpty &&
+      orError (hexV <$> root keccak256 proved) == hexV r)
     coverMin 14 "the proof is the proof of the key asked"
       (changed.map hex == ((getProof keccak256 trie asked).toOption.getD []).map hex)
     coverMin 19 "the proof is changed, and not the proof of the key asked"
@@ -471,7 +496,8 @@ def trieProofSound (oracle : Oracle) : Property IO := propertyM do
         | .repeated _ => "change: a node repeated"
         | .node _ _ => "change: a node rewritten"
         | .byte _ _ _ => "change: a byte"
-        | .graft _ => "change: the tail of another proof")
+        | .graft _ => "change: the tail of another proof"
+        | .stranger _ => "change: a node of no trie")
     label (match result with
       | .ok (some _) => "EthLib: accepts, the key is set"
       | .ok none => "EthLib: accepts, the key is absent"
