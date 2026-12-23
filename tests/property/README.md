@@ -61,7 +61,7 @@ The driver fails when such a property passes: the finding is gone, and the prope
 | `networking-property` | cramjam, aioquic, noiseprotocol, py-multiaddr, and references written from the texts |
 | `decoders-property` | the `protobuf` package, aioquic, `cryptography`, and readers written from the texts |
 | `evm-property` | the Python execution-specs, at every fork they have |
-| `execution-property` | the Python execution-specs, eth-account, py-trie, eth-bloom |
+| `execution-property` | the Python execution-specs, eth-account, py-trie, eth-bloom, and a model written from snap.md |
 | `transition-property` | the Python execution-specs, on whole transactions and whole blocks |
 | `rpc-property` | the Python execution-specs, py-trie, and models written from execution-apis |
 | `consensus-property` | pyspec at the commit that `tests/sources.toml` pins |
