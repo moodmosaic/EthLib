@@ -119,11 +119,14 @@ def fakeExponential (oracle : Oracle) : Property IO := propertyM do
     classify "a denominator of 1" (denominator = 1)
     classify "a denominator of a fork" ([3338477, 5007716, 8346193, 11684671].contains denominator)
     let want ← oracle.ask ["taylor", toString factor, toString numerator, toString denominator]
-    toString (BlobBaseFee.fakeExponential factor numerator denominator) === want
+    -- The generator gives no denominator of zero, which the definition refuses by its type.
+    if positive : 0 < denominator then
+      toString (BlobBaseFee.fakeExponential factor numerator denominator positive) === want
+    else failWith "a denominator of zero"
 
 /-- A parent's excess and blob gas around the target and the maximum of a fork. -/
 def genBlobParent (schedule : BlobSchedule) : Gen (Nat × Nat) := do
-  let blob := BlobBaseFee.GAS_PER_BLOB
+  let blob := Base.GAS_PER_BLOB
   let used ← Gen.frequency [(4, (· * blob) <$> Gen.nat (.constant 0 schedule.max.toNat)),
     (1, genNear (schedule.target.toNat * blob))]
   -- An excess of twenty update fractions gives a price in the hundreds of millions.
@@ -143,10 +146,10 @@ def blobGas (oracle : Oracle) (asked : Bool) : Property IO := propertyM do
     let fee ← forAll (Gen.frequency [(3, Gen.nat (.exponential 0 (10 ^ 12))),
       (2, Gen.nat (.linear 0 64)),
       -- The base fee at which the reserve price of EIP-7918 meets the blob base fee.
-      (3, genNear (BlobBaseFee.GAS_PER_BLOB * BlobBaseFee.getBaseFeePerBlobGas schedule excess /
+      (3, genNear (Base.GAS_PER_BLOB * BlobBaseFee.getBaseFeePerBlobGas schedule excess /
         BlobBaseFee.BLOB_BASE_COST))])
     pure do
-      let blob := BlobBaseFee.GAS_PER_BLOB
+      let blob := Base.GAS_PER_BLOB
       let target := blob * schedule.target.toNat
       let reserve := decide (BlobBaseFee.BLOB_BASE_COST * fee >
         blob * BlobBaseFee.getBaseFeePerBlobGas schedule excess)

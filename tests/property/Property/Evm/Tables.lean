@@ -101,13 +101,12 @@ def precompileSets (oracle : Oracle) (branch : Option Oracle) : Property IO := p
 
 A price that EthLib computes from the fork stands under the name of the constant it replaces. -/
 def gasCostsOf (fork : Fork) : List (String × Nat) :=
-  let s := gasSchedule fork
   let blob : List (String × Nat) :=
     if h : .dencun ≤ fork then
       let schedule := BlobBaseFee.blobSchedule fork h
       [("BLOB_SCHEDULE_TARGET", schedule.target.toNat), ("BLOB_SCHEDULE_MAX", schedule.max.toNat),
         ("BLOB_BASE_FEE_UPDATE_FRACTION", schedule.baseFeeUpdateFraction),
-        ("BLOB_TARGET_GAS_PER_BLOCK", BlobBaseFee.GAS_PER_BLOB * schedule.target.toNat)]
+        ("BLOB_TARGET_GAS_PER_BLOCK", Base.GAS_PER_BLOB * schedule.target.toNat)]
     else []
   open GasCosts in
   blob ++ [
@@ -127,21 +126,21 @@ def gasCostsOf (fork : Fork) : List (String × Nat) :=
     -- The prices that EthLib computes from the fork.
     ("CALL_VALUE", callValueCost fork 1),
     ("TX_BASE", if fork ≥ .glamsterdam then TX_BASE_COST else TX_BASE),
-    ("SLOAD", sloadCost fork false), ("OPCODE_BALANCE", balanceCost fork false),
-    ("OPCODE_EXTERNAL_BASE", externalBaseCost fork false),
-    ("OPCODE_EXTCODEHASH", extcodehashCost fork false),
-    ("OPCODE_CALL_BASE", callBaseCost fork false),
+    ("SLOAD", sloadCost fork .warm), ("OPCODE_BALANCE", balanceCost fork .warm),
+    ("OPCODE_EXTERNAL_BASE", externalBaseCost fork .warm),
+    ("OPCODE_EXTCODEHASH", extcodehashCost fork .warm),
+    ("OPCODE_CALL_BASE", callBaseCost fork .warm),
     ("OPCODE_CREATE_BASE", OPCODE_CREATE_BASE),
-    ("OPCODE_EXP_PER_BYTE", s.OPCODE_EXP_PER_BYTE),
-    ("OPCODE_SELFDESTRUCT_BASE", s.OPCODE_SELFDESTRUCT_BASE),
-    ("OPCODE_SELFDESTRUCT_NEW_ACCOUNT", s.OPCODE_SELFDESTRUCT_NEW_ACCOUNT),
-    ("TX_CREATE", s.TX_CREATE), ("TX_DATA_PER_NON_ZERO", s.TX_DATA_PER_NON_ZERO),
-    ("TX_DATA_TOKEN_FLOOR", s.TX_DATA_TOKEN_FLOOR),
-    ("TX_ACCESS_LIST_ADDRESS", s.TX_ACCESS_LIST_ADDRESS),
-    ("TX_ACCESS_LIST_STORAGE_KEY", s.TX_ACCESS_LIST_STORAGE_KEY),
-    ("COLD_ACCOUNT_ACCESS", s.COLD_ACCOUNT_ACCESS),
-    ("REFUND_STORAGE_CLEAR", s.REFUND_STORAGE_CLEAR),
-    ("REFUND_SELF_DESTRUCT", s.REFUND_SELF_DESTRUCT),
+    ("OPCODE_EXP_PER_BYTE", expPerByteCost fork),
+    ("OPCODE_SELFDESTRUCT_BASE", selfdestructBaseCost fork),
+    ("OPCODE_SELFDESTRUCT_NEW_ACCOUNT", selfdestructNewAccountCost fork),
+    ("TX_CREATE", txCreateCost fork), ("TX_DATA_PER_NON_ZERO", txDataNonZeroCost fork),
+    ("TX_DATA_TOKEN_FLOOR", txDataTokenFloor fork),
+    ("TX_ACCESS_LIST_ADDRESS", accessListAddressCost fork),
+    ("TX_ACCESS_LIST_STORAGE_KEY", accessListStorageKeyCost fork),
+    ("COLD_ACCOUNT_ACCESS", accountAccessCost fork .cold),
+    ("REFUND_STORAGE_CLEAR", storageClearRefund fork),
+    ("REFUND_SELF_DESTRUCT", selfdestructRefund fork),
     -- The instructions.
     ("OPCODE_ADD", OPCODE_ADD), ("OPCODE_SUB", OPCODE_SUB), ("OPCODE_MUL", OPCODE_MUL),
     ("OPCODE_DIV", OPCODE_DIV), ("OPCODE_SDIV", OPCODE_SDIV), ("OPCODE_MOD", OPCODE_MOD),
@@ -201,7 +200,7 @@ def gasCostsOf (fork : Fork) : List (String × Nat) :=
     ("PRECOMPILE_ECPAIRING_PER_POINT",
       Precompiles.AltBn128.ecpairingGas fork 192 - Precompiles.AltBn128.ecpairingGas fork 0),
     -- The blobs and the gas limit.
-    ("PER_BLOB", BlobBaseFee.GAS_PER_BLOB), ("BLOB_BASE_COST", BlobBaseFee.BLOB_BASE_COST),
+    ("PER_BLOB", Base.GAS_PER_BLOB), ("BLOB_BASE_COST", BlobBaseFee.BLOB_BASE_COST),
     ("BLOB_MIN_GASPRICE", BlobBaseFee.MIN_BASE_FEE_PER_BLOB_GAS),
     ("LIMIT_ADJUSTMENT_FACTOR", GasLimit.LIMIT_ADJUSTMENT_FACTOR),
     ("LIMIT_MINIMUM", GasLimit.LIMIT_MINIMUM)]

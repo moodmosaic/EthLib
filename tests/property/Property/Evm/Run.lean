@@ -103,7 +103,8 @@ def PreAccount.show (a : PreAccount) : String :=
 def preState (accounts : List PreAccount) : State.State :=
   accounts.foldl (init := ⟨∅, ∅, ∅⟩) fun state a =>
     let codeHash := Cryptography.Hash.Keccak.keccak256 a.code
-    { accounts := state.accounts.insert a.address ⟨a.nonce, BitVec.ofNat 256 a.balance, codeHash⟩
+    { accounts := state.accounts.insert a.address
+        ⟨.ofNat a.nonce, BitVec.ofNat 256 a.balance, codeHash⟩
       storage := state.storage.insert a.address
         (a.storage.foldl (init := ∅) fun m (k, v) => m.insert (word32 k) (BitVec.ofNat 256 v))
       code := state.code.insert codeHash a.code }
@@ -127,7 +128,7 @@ def messageOf (fork : Fork) (create static : Bool) (gas value : Nat) (data code 
   currentTarget := targetAddress
   gas := gas
   value := BitVec.ofNat 256 value
-  data := data
+  calldata := data
   codeAddress := if create then none else some targetAddress
   code := code
   depth := 0
