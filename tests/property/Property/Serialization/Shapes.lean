@@ -101,7 +101,7 @@ def sszSlots : Property Id := property do
   let shown (slot : FixedPartSlot) : String :=
     match slot with
     | .inline bytes => s!"inline {hex bytes}"
-    | .body start => s!"body {start}"
+    | .offset start => s!"body {start}"
   classify "the bytes hold the fixed part" walk.2.1.isNone
   classify "the bytes end inside the fixed part: TRUNCATED" walk.2.1.isSome
   classify "from a position past the start" (position > 0)
@@ -694,14 +694,14 @@ def chunkPositions (oracle : Oracle) : Property IO := propertyM do
         "is a bit", "is in a chunk past the first"]
       (match placed with
         | .ok at' =>
-          (if at'.stop == 0 then ["is a bit"] else if at'.start == 0 then ["starts a chunk"]
+          (if at'.byteEnd == 0 then ["is a bit"] else if at'.byteStart == 0 then ["starts a chunk"]
             else ["starts inside a chunk"]) ++
-          (if at'.stop == 32 then ["ends its chunk"] else []) ++
+          (if at'.byteEnd == 32 then ["ends its chunk"] else []) ++
           (if at'.chunk > 0 then ["is in a chunk past the first"] else [])
         | .error _ => [])
     classify "chunk count: none, a progressive shape" shape.chunkCount.toOption.isNone
     let position := match placed with
-      | .ok at' => s!"{at'.chunk} {at'.start} {at'.stop}"
+      | .ok at' => s!"{at'.chunk} {at'.byteStart} {at'.byteEnd}"
       | .error e => refusal e
     let count := match shape.chunkCount with
       | .ok chunks => toString chunks
