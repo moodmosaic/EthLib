@@ -523,6 +523,8 @@ They are now in the passing groups: "the empty proof shows absence in the empty 
 
 #### A leaf with an empty value reads as a value
 
+Upstream changed this in #7177: such a leaf now reads as no value, and the note describes the tree before.
+
 - Definition: `walk`, `EthLib/Execution/Trie/Proof.lean:166`.
 - A proof whose path ends at a leaf with the empty byte string as its value gives `some` of the empty byte string.
   A branch with an empty value gives `none`.
@@ -591,6 +593,44 @@ What remains:
 - The tracker and `AccountProof` on more than four accounts and three slots: the state trie of a case has at most four leaves.
 - Tries of more than 90 keys, keys of more than 70 bytes, values of more than 300 bytes.
 - Hegotá has no rule of its own in the reference: it ran beside Amsterdam, and since the rebase of 2026-12-11 beside Bogota, which changes nothing after Amsterdam yet.
+
+## The second rebase of 2026-12-23
+
+The branch was rebased onto upstream master `dd3c28931`.
+Two changes there reach the proof of a key, and the two properties of tries built node by node follow them.
+The driver has 41 properties that must pass and one that must fail, as before.
+
+- A leaf with an empty value reads as no value (#7177).
+  The note of round 3 on that leaf describes the tree before: its first `#eval` now gives `Except.ok none`.
+  The model of "a proof of a trie built node by node shows what its nodes say" reads such a leaf as absent, as py-trie does.
+- The check refuses a node on the path that the composition `c` of Appendix D never builds (#7186).
+  The model refuses the same four: a child of 32 bytes or more inside its parent, also off the path; a child of fewer than 32 bytes by its hash; a branch that sets fewer than two of its children and its value; an extension whose child is no branch, also when the key leaves the extension.
+  Before the port the property failed after 2 tests, on an extension onto a leaf: the model gave the value of the leaf, and EthLib `extensionChild`.
+  The second `#eval` of the note of round 3, a branch of 17 empty items, now gives `sparseBranch`.
+- The generator of those tries was drawn to the new rule, so that about half of them are ones that Appendix D builds.
+  A branch mostly holds two items or more, the node under an extension is mostly a branch, and a child on the path is held the other way from its size.
+- "a proof whose path meets an item that is no node is refused" gives its branch a second child, a leaf.
+  With one child the branch was refused as `sparseBranch` before the item was read.
+  Under an extension an item that is not a list of 17 items is refused as `extensionChild`, which is the rule.
+
+The shares of the node-by-node property over 3,000 cases, with the minimums that a run of 1,000 cases or more asks:
+
+| Label | Share | Minimum |
+| --- | --- | --- |
+| model: a value | 20.7% | 8% |
+| model: absent | 25.8% | 11% |
+| model: an item that is no node | 19.8% | 8% |
+| model: a node that Appendix D never builds | 23.7% | 8% |
+| never built: a branch of fewer than two items | 8.6% | 1% |
+| never built: an extension onto a node that is no branch | 6.6% | 1% |
+| never built: a long child inside its parent | 6.1% | 1% |
+| never built: a short child by hash | 2.4% | 1% |
+| path: ends at a leaf with no value | 3.1% | 1% |
+| path: a child inside a child inside its parent | 2.3% | 1% |
+| py-trie accepts a node that Appendix D never builds | 15.6% | - |
+
+EthLib refused with `sparseBranch` 9.6%, `extensionChild` 7.2%, `inlineNode` 6.8% and `hashedNode` 2.8% of the cases.
+py-trie reads two thirds of the tries that Appendix D never builds, and gives what their nodes say: it checks no shape.
 
 ## The rebase of 2026-12-23
 
