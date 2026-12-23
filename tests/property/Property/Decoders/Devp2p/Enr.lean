@@ -28,7 +28,7 @@ def allForks : List Fork :=
   [.frontier, .homestead, .daoFork, .tangerineWhistle, .spuriousDragon, .byzantium,
     .constantinople, .petersburg, .istanbul, .muirGlacier, .phase0, .berlin, .london, .altair,
     .arrowGlacier, .grayGlacier, .bellatrix, .paris, .shapella, .dencun, .pectra, .fusaka, .bpo1,
-    .bpo2, .bpo3, .bpo4, .bpo5, .glamsterdam, .hegota]
+    .bpo2, .bpo3, .bpo4, .bpo5, .glamsterdam]
 
 /-- The forks at which a consensus layer exists. -/
 def consensusForks : List Fork := allForks.filter (Fork.phase0 ≤ ·)
