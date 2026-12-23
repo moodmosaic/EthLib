@@ -31,7 +31,8 @@ def main (args : List String) : IO UInt32 := do
   let late ← if ← System.FilePath.pathExists specs then
       some <$> Oracle.start "execution_amsterdam"
     else
-      IO.println "BPO3 to Hegotá are skipped: see oracle/requirements-evm.txt for their reference."
+      IO.println
+        "BPO3 to Glamsterdam are skipped: see oracle/requirements-evm.txt for their reference."
       pure none
   let oracles : Oracles := ⟨oracle, late⟩
   let selection ← Selection.fromEnv
