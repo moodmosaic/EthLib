@@ -514,7 +514,7 @@ def rlpxFrames : StateMachine FrameModel FrameStep FrameSut IO where
     match step with
     | .send .. =>
       -- A second frame follows, so the reader must stop at the end of the first.
-      let .ok (got, in', rest) := Rlpx.readFrame in_ (frame ++ ⟨#[1, 2, 3]⟩)
+      let .ok ⟨got, in', rest⟩ := Rlpx.readFrame in_ (frame ++ ⟨#[1, 2, 3]⟩)
         | failWith "the reader refuses a frame of the writer"
       hex got === hex data
       hex rest === "010203"
