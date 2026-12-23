@@ -43,8 +43,8 @@ Some say in a comment how to install a reference whose own dependencies do not r
 
 A report lists the kinds of case that a property names, each with its share of the cases.
 A kind with a minimum fails the property when a long run stays under it, so a generator that stops reaching a rule fails the run.
-The consensus, fork choice and protocols oracles use `eth-consensus-specs` 1.7.0b6, matching the release pinned in `tests/sources.toml`.
-EthLib leaves EIP-8483 out of Heze until upstream #2011 is decided, so the consensus and protocols drivers stop at Gloas and omit `upgrade_to_heze`.
+The consensus, fork choice and protocols oracles use `eth-consensus-specs` 1.7.0, matching the release pinned in `tests/sources.toml`.
+EthLib's master stops at Glamsterdam, so the consensus and protocols drivers stop at Gloas and omit `upgrade_to_heze`.
 
 A property that found something is kept in a group of findings that must fail, so that a run shows the counterexample.
 The driver fails when such a property passes: the finding is gone, and the property moves to the passing group.

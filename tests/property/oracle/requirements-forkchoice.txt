@@ -1,10 +1,8 @@
 # The references of the fork choice driver, beside those of requirements-consensus.txt.
-# eth-consensus-specs 1.7.0b6 is consensus-specs at dbc6c68e, which tests/sources.toml pins.
+# eth-consensus-specs 1.7.0 is consensus-specs at 2c9db45b, which tests/sources.toml pins.
 # The release has the modules of each fork, and an install from the commit has none.
-# It declares eth-ssz-specs 0.1.0, and EthLib pins ssz-specs at v0.2.0, so this file overrides it:
-#     uv pip install --python .venv/bin/python -r oracle/requirements-forkchoice.txt \
-#         --override oracle/requirements-forkchoice.txt
-eth-consensus-specs==1.7.0b6
+# It declares eth-ssz-specs 0.2.0, the release that the commit below is.
+eth-consensus-specs==1.7.0
 eth-ssz-specs @ git+https://github.com/ethereum/ssz-specs@ce349963b90f029d510a28279b5042ed199c3bc6
 py_arkworks_bls12381==0.5.0
 pytest==9.2.0
