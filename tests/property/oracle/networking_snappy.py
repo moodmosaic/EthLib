@@ -91,8 +91,11 @@ def masked_crc(data):
 IDENTIFIER = b"sNaPpY"
 
 
-def read_chunk(data, pos):
-    """The bytes that the chunk at `pos` adds, and the position after it."""
+def read_chunk(data, pos, decompress=model_decompress):
+    """The bytes that the chunk at `pos` adds, and the position after it.
+
+    A compressed chunk holds a block, which `decompress` reads.
+    """
     if pos + 4 > len(data):
         raise MalformedError("header truncated")
     kind = data[pos]
@@ -110,7 +113,7 @@ def read_chunk(data, pos):
         if length < 4:
             raise MalformedError("no checksum")
         stored = int.from_bytes(body[:4], "little")
-        chunk = model_decompress(body[4:]) if kind == 0 else body[4:]
+        chunk = decompress(body[4:]) if kind == 0 else body[4:]
         if len(chunk) > 65536:
             raise MalformedError("chunk too large")
         if masked_crc(chunk) != stored:
