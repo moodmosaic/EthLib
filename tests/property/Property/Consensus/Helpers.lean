@@ -237,7 +237,7 @@ def upgrade (name : String) (forkName : String) (fork : Fork)
   ⟨name, [(forkName, fork)], pure [], fun at_ s _ _ =>
     if same : at_ = fork then run (same ▸ s) |> (same ▸ ·) else .absent⟩
 
-/-- A state to upgrade: any state, or one of settled validators with its deposit contract drained. -/
+/-- A state to upgrade: any state, or one of settled validators with a drained deposit contract. -/
 def genUpgradeState : Gen (List String) :=
   Gen.frequency [(1, genState), (1, genOperationState),
     (2, (· ++ ["drsi=same"]) <$> genOperationState)]
