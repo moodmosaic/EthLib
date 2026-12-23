@@ -26,8 +26,9 @@ abbrev State (fork : Fork) := BeaconState Preset.minimal fork
 
 /-- The forks of the consensus layer, by the name of consensus-specs. -/
 /-
-EthLib leaves EIP-8483 out of Heze until upstream #2011 is decided, so it cannot
-read a Heze state or block of the pinned release.  The drivers stop at Gloas.
+EthLib's master stops at Glamsterdam, so the drivers stop at Gloas.
+
+The pinned release also has Heze.
 -/
 def allForks : List (String × Fork) :=
   [("phase0", .phase0), ("altair", .altair), ("bellatrix", .bellatrix), ("capella", .shapella),

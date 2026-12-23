@@ -40,7 +40,6 @@ FORKS = [
     "electra",
     "fulu",
     "gloas",
-    "heze",
 ]
 SPECS = {}
 FAR = 2**64 - 1
@@ -248,7 +247,7 @@ def build_state(fork, words):
             state.consolidation_balance_to_consume = f[3]
             state.earliest_consolidation_epoch = f[4]
         elif key == "drsi" and has("deposit_requests_start_index"):
-            # `drsi=same`: the deposit contract is drained, as an upgrade to Heze needs.
+            # `drsi=same`: the deposit contract is drained.
             same = text == "same" and has("eth1_deposit_index")
             state.deposit_requests_start_index = state.eth1_deposit_index if same else f[0]
         elif key == "pd":
