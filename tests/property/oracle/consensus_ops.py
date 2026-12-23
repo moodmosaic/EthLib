@@ -21,7 +21,6 @@ ORDER = [
     "electra",
     "fulu",
     "gloas",
-    "heze",
 ]
 
 
@@ -950,7 +949,7 @@ def constants(arguments):
     import re
 
     preset, text = arguments
-    # The latest fork that names a value decides it: Heze drops some of Electra's.
+    # The latest fork that names a value decides it.
     specs = [
         __import__(f"eth_consensus_specs.{fork}.{preset}", fromlist=[preset])
         for fork in reversed(ORDER)
@@ -981,12 +980,12 @@ def constants(arguments):
     return f"ok:{matched}_agree,_not_in_the_specification:{','.join(skipped) or 'none'}"
 
 
-SCHEDULE_FORKS = ["ALTAIR", "BELLATRIX", "CAPELLA", "DENEB", "ELECTRA", "FULU", "GLOAS", "HEZE"]
+SCHEDULE_FORKS = ["ALTAIR", "BELLATRIX", "CAPELLA", "DENEB", "ELECTRA", "FULU", "GLOAS"]
 
 
 def scheduled(arguments):
     """A function of the fork schedule, under fork epochs and a blob schedule."""
-    from eth_consensus_specs.heze import mainnet as spec
+    from eth_consensus_specs.gloas import mainnet as spec
     from frozendict import frozendict
 
     what, epochs, blobs, epoch, root = arguments
@@ -1018,7 +1017,7 @@ def scheduled(arguments):
 
 def timed(arguments):
     """A function of time, with the minimal preset and configuration."""
-    from eth_consensus_specs.heze import minimal as spec
+    from eth_consensus_specs.gloas import minimal as spec
 
     what, *rest = arguments
     a, b = (spec.Uint64(int(x)) for x in (rest + ["0"])[:2])

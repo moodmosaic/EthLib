@@ -126,10 +126,8 @@ def operations : List Call := [
   ⟨"process_deposit", forksBefore .fusaka,
     genWord (genDepositFields ++ [num (Gen.nat (.linear 1 6)), num (Gen.nat (.linear 0 6)),
       num (Gen.frequency [(5, pure 0), (1, pure 1), (1, pure 2)])]), fun fork s _ bytes =>
-    if h : fork < .hegota then
-      withArgument Deposit bytes fun deposit =>
-        .ofState (processDeposit Config.minimal checks h s deposit)
-    else .absent⟩,
+    withArgument Deposit bytes fun deposit =>
+      .ofState (processDeposit Config.minimal checks s deposit)⟩,
   ⟨"process_deposit_request", forksFrom .pectra,
     genWord (genDepositFields ++
       [num (Gen.frequency [(3, Gen.nat (.linear 0 20)), (1, pure far)])]),
