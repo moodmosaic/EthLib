@@ -63,7 +63,7 @@ def ackWrites (oracle : Oracle) : Property IO := propertyM do
     (← oracle.ask ["rlpx_ack_read", secretHex staticA, hex packet]) === want
     match Rlpx.readAck (Fin.ofNat _ staticA) packet with
     | .error e => failWith s!"readAck refuses: {repr e}"
-    | .ok (msg, ephemeral) =>
+    | .ok ⟨msg, ephemeral⟩ =>
       s!"{hexv msg.ephemeralPubkey} {hexv msg.recipientNonce} {msg.version}" === want
       ensure (ephemeral == publicOf b.ephemeral) "readAck gives another ephemeral key"
     classify "no padding" b.padding.isEmpty
@@ -126,7 +126,7 @@ def ackReads (oracle : Oracle) : Property IO := propertyM do
     annotate s!"packet: {hex packet}"
     let want ← oracle.ask ["rlpx_ack_read", secretHex staticA, hex packet]
     let got := match Rlpx.readAck (Fin.ofNat _ staticA) packet with
-      | .ok (msg, _) => s!"{hexv msg.ephemeralPubkey} {hexv msg.recipientNonce} {msg.version}"
+      | .ok ⟨msg, _⟩ => s!"{hexv msg.ephemeralPubkey} {hexv msg.recipientNonce} {msg.version}"
       | .error _ => "error"
     got === verdict want
     cover 7 "valid as generated" (!a.tweaked && !refused want)
@@ -181,7 +181,7 @@ def authReads (oracle : Oracle) : Property IO := propertyM do
     annotate s!"packet: {hex packet}"
     let want ← oracle.ask ["rlpx_auth_read", secretHex staticB, hex packet]
     let got := match Rlpx.readAuth (Fin.ofNat _ staticB) packet with
-      | .ok (msg, remoteStatic, remoteEphemeral) =>
+      | .ok ⟨msg, remoteStatic, remoteEphemeral⟩ =>
         if Rlpx.encodePublicKey remoteStatic != msg.initiatorPubkey then "another static key"
         else s!"{hexv msg.initiatorPubkey} {hexv msg.initiatorNonce} {msg.version} " ++
           hexv (Rlpx.encodePublicKey remoteEphemeral)
@@ -210,7 +210,7 @@ def secrets (oracle : Oracle) : Property IO := propertyM do
   let data ← forAllWith hex (genBytes (.linear 0 40))
   pure do
     let .ok auth := Rlpx.makeAuth a.keys (publicOf b.static) a.sealing | failWith "makeAuth"
-    let .ok (ack, initiator, secretsB) := Rlpx.respond b.keys b.sealing auth | failWith "respond"
+    let .ok ⟨ack, initiator, secretsB⟩ := Rlpx.respond b.keys b.sealing auth | failWith "respond"
     -- The recipient learns the static key of the initiator from `auth`.
     ensure (initiator == publicOf a.static) "the recipient reads another key of the initiator"
     let .ok secretsA := Rlpx.finish a.keys auth ack | failWith "finish"
@@ -226,7 +226,7 @@ def secrets (oracle : Oracle) : Property IO := propertyM do
     for (writer, reader) in [(secretsA, secretsB), (secretsB, secretsA)] do
       let .ok (frame, _) := Rlpx.writeFrame writer.egress data | failWith "writeFrame"
       match Rlpx.readFrame reader.ingress frame with
-      | .ok (got, _, rest) =>
+      | .ok ⟨got, _, rest⟩ =>
         hex got === hex data
         hex rest === "-"
       | .error e => failWith s!"readFrame refuses: {repr e}"
@@ -243,7 +243,7 @@ def changed (oracle : Oracle) : Property IO := propertyM do
   let change ← forAll genChange
   pure do
     let .ok auth := Rlpx.makeAuth a.keys (publicOf b.static) a.sealing | failWith "makeAuth"
-    let .ok (ack, _) := Rlpx.respond b.keys b.sealing auth | failWith "respond"
+    let .ok ⟨ack, _, _⟩ := Rlpx.respond b.keys b.sealing auth | failWith "respond"
     if ofAuth then
       let bad := mutate change auth
       let want ← oracle.ask ["rlpx_auth_read", secretHex b.static, hex bad]

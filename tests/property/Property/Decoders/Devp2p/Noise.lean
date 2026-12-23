@@ -188,7 +188,7 @@ def authenticates (oracle : Oracle) : Property IO := propertyM do
       hex remote.publicKey === key
       hex remote.signature === sig
       hexv remote.staticKey === hexv static
-      ensure (remote.key == publicOf sk) "the remote has another identity key"
+      ensure (remote.identityKey == publicOf sk) "the remote has another identity key"
       let ext ← match remote.extensions with
         | some bytes => oracle.ask ["noise_ext", hex bytes]
         | none => pure "none"
@@ -247,8 +247,8 @@ def handshake (oracle : Oracle) : Property IO := propertyM do
     read === s!"{keyOf r.identity} 1 {optional extR} {keyOf i.identity} 1 {optional extI}"
     let (remoteOfA, _, _) ← step "the initiator completes" (Noise.complete a)
     let (remoteOfB, _, _) ← step "the responder completes" (Noise.complete b)
-    ensure (remoteOfA.key == publicOf r.identity) "the initiator has another identity"
-    ensure (remoteOfB.key == publicOf i.identity) "the responder has another identity"
+    ensure (remoteOfA.identityKey == publicOf r.identity) "the initiator has another identity"
+    ensure (remoteOfB.identityKey == publicOf i.identity) "the responder has another identity"
     optional remoteOfA.extensions === optional extR
     optional remoteOfB.extensions === optional extI
     hexv remoteOfA.staticKey === hexv (Cryptography.X25519.publicKey r.static)

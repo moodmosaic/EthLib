@@ -769,7 +769,7 @@ FORKS = [
     "frontier", "homestead", "daoFork", "tangerineWhistle", "spuriousDragon", "byzantium",
     "constantinople", "petersburg", "istanbul", "muirGlacier", "phase0", "berlin", "london",
     "altair", "arrowGlacier", "grayGlacier", "bellatrix", "paris", "shapella", "dencun",
-    "pectra", "fusaka", "bpo1", "bpo2", "bpo3", "bpo4", "bpo5", "glamsterdam", "hegota",
+    "pectra", "fusaka", "bpo1", "bpo2", "bpo3", "bpo4", "bpo5", "glamsterdam",
 ]  # fmt: skip
 
 
