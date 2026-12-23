@@ -592,6 +592,15 @@ What remains:
 - Tries of more than 90 keys, keys of more than 70 bytes, values of more than 300 bytes.
 - Hegotá has no rule of its own in the reference: it ran beside Amsterdam, and since the rebase of 2026-12-11 beside Bogota, which changes nothing after Amsterdam yet.
 
+## The rebase of 2026-12-23
+
+The branch was rebased onto upstream master `3f288b7a4`.
+The driver has 41 properties that must pass and one that must fail, as before, and `execution-property` exits 0 at 100 cases with both references installed.
+
+- Hegotá left master (#6784).
+  The forks after BPO2 end at Glamsterdam, and no property asks the reference for Bogota; what the sections above say of Hegotá is of the earlier trees.
+- The type of a transaction is a type of its own (#6697), with its byte and the fork that adds it, where it was a byte.
+
 ## The rebase of 2026-12-11
 
 The branch was rebased on upstream master of 2026-12-11, and the driver follows what changed there.

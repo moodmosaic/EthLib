@@ -2,9 +2,9 @@
 
 The driver is `Property/ForkChoice.lean`, with its modules under `Property/ForkChoice/`.
 The oracle is `oracle/forkchoice.py`, with `oracle/forkchoice_store.py`, `oracle/forkchoice_lightclient.py` and `oracle/forkchoice_helpers.py`.
-The reference is the executable pyspec of consensus-specs at the commit that `tests/sources.toml` pins (`dbc6c68e`, v1.7.0-beta.6), with the minimal preset and BLS switched off on both sides.
-It is the release `eth-consensus-specs==1.7.0b6` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which an install from the commit does not.
-It runs on `eth-ssz-specs` 0.2.0, from ssz-specs at `ce349963`, which `tests/sources.toml` pins too; the release declares `eth-ssz-specs==0.1.0`, and the vectors of consensus-specs are generated on 0.1.0.
+The reference is the executable pyspec of consensus-specs at the commit that `tests/sources.toml` pins (`2c9db45b`, v1.7.0), with the minimal preset and BLS switched off on both sides.
+It is the release `eth-consensus-specs==1.7.0` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which an install from the commit does not.
+It runs on `eth-ssz-specs` 0.2.0, from ssz-specs at `ce349963`, which `tests/sources.toml` pins too, and which the release declares.
 
 ```bash
 cd tests/property
@@ -16,6 +16,12 @@ HEDGEHOG_ONLY=phase0 lake exe forkchoice-property 1000    # The properties so na
 
 No property found a place where EthLib computes something other than its source defines, apart from three documented and deliberate deviations (findings 1, 4 and 5).
 Every other disagreement that a run showed was the harness or the pyspec itself, and is listed under Findings so that the next round does not meet it again.
+
+## What moved with upstream master of 2026-12-23
+
+The branch was rebased onto upstream master `3f288b7a4`, and the oracle moved to consensus-specs v1.7.0.
+No property was removed, and no statement changed: the assignment of a validator to a committee is a structure with names (#6741).
+`forkchoice-property` exits 0 at 100 cases on this tree, in under eight minutes.
 
 ## What was tested
 
