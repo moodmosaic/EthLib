@@ -213,7 +213,7 @@ The main machine leaves the gossip check of such a vote out (the oracle's `vote_
 
 The two properties run 1,000 sequences or more.
 At 300 the one at fulu found no such vote in 3 runs of 17, and the driver then exits 1.
-Where it found one it took 55 to 281 sequences, and the one at phase0 took 41 to 170 in all 17.
+In 26 runs at 1,000 each found one: the one at fulu within 278 sequences, and the one at phase0 after 377 and 390 in two of them.
 
 To see it again, the second line for the second kind alone:
 
