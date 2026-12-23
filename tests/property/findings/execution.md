@@ -599,6 +599,14 @@ What remains:
 The round tests what upstream changed in `Trie/Proof.lean`, `Trie/Range.lean` and `Network/Snap.lean`, on master `dd3c28931`.
 No property of the round found a defect in EthLib.
 
+It adds four properties and extends four, and the driver has 45 properties that must pass and one that must fail.
+It seeded 33 faults in the three files: 31 made a property fail, and two change no answer.
+The last runs, with both references installed:
+
+- 100 cases, the default: the 45 passed and the one of the finding failed as it must, with the exit code 0, in 13 seconds.
+- 1,000 cases, where the minimums of coverage are asked: the same, in 133 seconds.
+- 20,000 cases of the nine properties of proofs and ranges, before the range tries got their leaves of 31 and 32 bytes: all passed, in 317 seconds.
+
 ### The proof of one key
 
 Two questions, each with the trie itself as the ground truth.
