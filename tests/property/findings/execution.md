@@ -830,6 +830,124 @@ Where snap.md is silent, the model takes the reading that EthLib documents, so t
 - `servesStorageRanges` and `verifyStorageRanges`, the other rules of a snap server, and the bytes of the snap messages.
 - `verifyAccountRange` on an answer that the rule refuses, and on a body that is not in slim form.
 
+## Round 5: one trie, two checks, after #7189
+
+`verifyRange` and `verifyProof` each say what the trie of a root holds, from its nodes.
+#7189 changed the range check where it had come apart from the check of one key, and no property of round 4 saw the change: both range properties pass with `Trie/Range.lean` of either side of it.
+This round holds the two checks to each other, on master `1955a142c`.
+
+It found one thing, recorded under the findings above: a leaf with an empty value off the two paths of a range is still a key to the range check.
+It adds one property that must pass and one that must fail, so the driver has 46 that must pass and two that must fail.
+It seeded nine faults in `Trie/Range.lean` and `Trie/Proof.lean`, and each made the new property fail.
+The last runs, with both references installed:
+
+- 100 cases, the default: the 46 passed and the two of the findings failed as they must, with the exit code 0, in 11 seconds.
+- 1,000 cases, where the minimums of coverage are asked: the same, in 130 seconds.
+- 20,000 cases of the new property: passed, in 29 seconds.
+
+| Property | EthLib definitions | What it compares | Result at 1,000 cases |
+| --- | --- | --- | --- |
+| the range check and the check of one key say the same of one trie | `verifyRange`, `checkSubtree`, `lookupNode`, `verifyProof`, `walk`, `resolve`, `decodeNode` | the two checks over the same nodes, with no model between them; the trie of Appendix D written node by node, with no node, one or two reshaped | pass |
+| finding: a leaf with an empty value after the last end is no key after the range | `verifyRange`, `checkSubtree`, `verifyProof` | a trie of two keys with the leaf of the second emptied; the range of the first key from zero | fails, as it must |
+
+How the property works:
+
+- Both checks get every node of the trie that its parent holds by hash, and the root.
+- The proof of one key is cut from those nodes by `verifyProof` itself: it names the hash of the node that it misses, and the node of that hash is added, until it answers.
+  `verifyProof` takes the nodes of one path in order and refuses any other node as `unusedNodes`, so it cannot read a range proof as it is.
+- It reads every key of the trie, the start, the two ends of the key space, the neighbours of the start, of a reshaped key and of the last entry, and a few keys that share a prefix with a key.
+- The claim is the first keys from the start on that those proofs show, each with the value shown; in three draws of eleven an entry is then left out, a value changed, or a key with no value added.
+
+The rules, each a line of the property:
+
+- `verifyProof` refuses exactly the keys whose path enters a node out of shape, a leaf with an empty value and a branch with a value apart, which it reads as no key.
+- An accepted range holds the value that the proof of each entry shows, and the proof of each other key between its ends shows no value.
+- An accepted range with no key after it: the proof of each later key shows no value.
+- An accepted range with a key after it: the proof of a later key shows a value, unless a node out of shape lies after the last end.
+- A claim that the proof of each key shows is accepted, unless the range check reads a node out of shape: between the two ends, or on the path of an end and no leaf with an empty value.
+
+Seven reshapings, three of them new: a leaf with an empty value, a branch with a value, and an item that is no node in a free slot of a branch.
+Half the reshaped nodes are leaves with an empty value.
+A second reshaped node is kept when neither lies on the path of the other, so that the second cannot put the first back in shape.
+
+The shares over those 20,000 cases:
+
+| Case | Share |
+| --- | --- |
+| the trie in shape; one node out of shape; two | 34.8%; 57.4%; 7.8% |
+| a leaf with an empty value: on an end; between the ends; before the start; after the last key | 16.5%; 9.5%; 9.1%; 4.7% |
+| a leaf with an empty value on an end: with entries; with no entry | 8.1%; 8.3% |
+| a branch with a value: on an end; between the ends; before the start; after the last key | 4.4%; 0.4%; 0.7%; 0.1% |
+| an item that is no node: on an end; between the ends; before the start; after the last key | 0.5%; 2.7%; 2.0%; 1.3% |
+| the claim that the proofs show; the same with no entry | 42.6%; 37.4% |
+| an entry left out; a value changed; a key with no value added | 5.3%; 5.2%; 9.5% |
+| accepted, and the proofs show the claim | 53.6% |
+| accepted over a leaf with an empty value on an end | 12.1% |
+| accepted over a node out of shape that the range check does not read | 27.3% |
+| accepted with no key after, and later keys were read; with a key after that a proof shows | 19.9%; 7.0% |
+| accepted with a key after that no proof shows | 3.5% |
+| refused, and the proofs do not show the claim | 36.4% |
+| refused though the proofs show the claim | 10.0% |
+| the proof of a key under a node out of shape is refused | 20.6% |
+
+Where one check refuses what the other reads, and why the property lets it:
+
+- The range check refuses a claim that the proofs show, in 10.0% of the cases: over a leaf with an empty value between the ends (5.6%), a branch with a value on an end (3.0%) or between the ends (0.2%), and an item that is no node between the ends (1.5%).
+  Between the ends it builds each subtree from the entries and compares, so it refuses whatever the entries do not build; on an end it refuses a branch with a value as `branchValue`, since no key of 32 bytes ends at a branch.
+  The check of one key reads past both, as it never meets the value of a branch on a path of 64 nibbles and takes an empty value as no key.
+- For the four reshapings of round 4, a claim that the proofs show was never refused in those cases.
+  Such a node holds a key of the trie, and where the range check reads the node, the proof of that key or of the start is refused too, so the proofs do not show the claim.
+- The range check says that a key follows where no proof shows one, in 3.5% of the cases, each with a node out of shape after the last end, which the check never opens.
+  For a leaf with an empty value (2.3%) the check of one key shows no key there: that is the finding.
+  For the others (1.2%) the check of one key refuses the key there, so neither check reads a key.
+- An accepted range says nothing of a key before its start, nor of one after its last end when a key follows.
+  There the check of one key may refuse a key under a node out of shape that the range check never opens.
+  Round 4 noted the same of the range check alone.
+
+With #7189 undone, `Trie/Range.lean` of `dd3c28931` in place of master's, the property failed in each of six runs, after 2, 13, 5, 5, 39 and 6 tests.
+Each failure is the first answer that #7189 changed.
+The range check refuses a claim that the proofs show, as `mismatch`, over a leaf with an empty value on the path of an end.
+Five shrank to the vector of #7189: the root is a leaf with an empty value, and the claim has no entry from zero.
+One shrank to a trie of three keys, with the emptied leaf on the path of the start and no entry.
+The second answer that the changelog of #7189 names has no case: see the finding.
+The third is `mismatch` for `extensionChild` under an extension between the ends.
+It changes the error alone, and no rule holds the name of an error.
+The two range properties of round 4 passed 3,000 cases on that file, and the property of the finding failed on it as on master.
+
+Each fault below was seeded alone, and the property run at 5,000 cases.
+
+| Fault | File | Fails after | The rule that fails |
+| --- | --- | --- | --- |
+| a subtree after the range never says that a key follows | `Range.lean` | 26 tests | no key follows, and the proof of a later key shows a value |
+| a subtree between the ends is not compared with what the entries build | `Range.lean` | 19 | accepted, and the proof of a key left out shows a value |
+| a leaf on an end passes with any entries | `Range.lean` | 18 | accepted, and the proof of a key left out shows a value |
+| a leaf with an empty value on an end passes with any entries | `Range.lean` | 3 | accepted, and the proof of an entry shows no value |
+| a leaf with an empty value reads as a value, #7177 undone | `Proof.lean` | 7 | the range check refuses, as `emptyValue`, a claim that the proofs show |
+| a leaf answers for any rest of a path | `Proof.lean` | 9 | the range check refuses, as `mismatch`, a claim that the proofs show |
+| a short node is read by its hash, in `resolve` | `Proof.lean` | 120 | the proof of a key under a node out of shape shows a value |
+| a branch of one child is read, in `decodeNode` | `Proof.lean` | 3 | the proof of a key under a node out of shape shows a value |
+
+Both checks decode a node with `decodeNode`, so the last fault moves both answers alike.
+The two checks then agree, and the property sees the fault only because it knows where it put the node out of shape.
+
+### Not covered after round 5
+
+- A range proof with the nodes of the two paths alone: the property gives both checks every node.
+- Three nodes out of shape or more, and a node out of shape below another.
+- Under the range check, the tries of round 4 that are built along one path, with items that are no node on it.
+- `verifyRange` with another hash than Keccak-256, and the two checks on a secured trie.
+- `servesStorageRanges` and `verifyStorageRanges`, the other rules of a snap server, and the bytes of the snap messages.
+
+## The third rebase of 2026-12-23
+
+The branch was rebased onto upstream master `1955a142c`, eleven commits past `dd3c28931`, with no conflict.
+No file of the suite changed upstream, and one commit reaches the code under test: #7189, in `Trie/Range.lean`.
+Nothing needed a port, and no property moved.
+The fifteen drivers at their default counts give the marks of the run before: this driver has 45 properties that pass and one that must fail.
+The two range properties of round 4 pass 3,000 cases with the file of either side, and their shares stay within noise.
+`extensionChild` among the refusals of "a range of a trie is accepted exactly when it is true" was 0.4% before and is 0.3% after.
+So the suite of round 4 saw none of the three answers that #7189 changed, and round 5 is about that gap.
+
 ## The second rebase of 2026-12-23
 
 The branch was rebased onto upstream master `dd3c28931`.
