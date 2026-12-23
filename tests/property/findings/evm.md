@@ -72,6 +72,19 @@ nothing.
 The `stats` mode of round 1 said how runs end: about half succeed, one in twelve creates an account, one in seven writes a log.
 Round 3 found that this generator ran few instructions and few opcodes, and replaced it.
 
+## What moved with upstream master of 2026-12-23
+
+No property was removed.
+The branch was rebased onto upstream master `3f288b7a4`, and the driver follows these changes:
+
+- Each gas price that depends on the fork is a function of its own (#7006), where one structure held them, and an access is cold or warm by a type (#7130).
+  The properties of the tables read each price by its function.
+- The fake exponential takes a proof that its denominator is not zero (#6472); the generator draws no zero.
+- The nonce of an account has 64 bits (#6962), and the data of a message is its calldata (#6735).
+- Hegotá left master (#6784), and the error of a fork that is not specified went with it.
+
+`evm-property` exits 0 at 100 cases on this tree, and the finding fails as designed.
+
 ## Findings
 
 No property found a place where EthLib computes another value than its reference.

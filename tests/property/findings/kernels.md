@@ -24,6 +24,28 @@ That is a negative result on those inputs, not a proof: see Not covered.
 
 57 properties, and all pass.
 
+## On upstream master of 2026-12-23
+
+The branch was rebased onto upstream master `3f288b7a4`.
+At 100 cases the 54 properties pass, with the exit code 0.
+The tables below are of the earlier trees where they name a property that is gone.
+
+Five properties are gone, each with the definitions that it tested:
+
+- `montgomery machine: any modulus of 8 limbs`, `montgomery machine: any modulus of 12 limbs`, `montgomery bytes: any modulus of 8 limbs` and `montgomery bytes: any modulus of 12 limbs`: since #6833 a `Modulus` carries its own product, sum and difference with their laws, and EthLib builds one for `Fr` and one for `Fp` of BLS12-381 only.
+  The test cannot build a modulus of its own, so the machines and the bytes run at those two.
+- `montgomery words: the product on 1 to 16 limbs`: #6833 removed `Montgomery.mulWords`, the product on limbs of 32 bits.
+
+Two properties are new, `montgomery bytes: Fr of BLS12-381` and `montgomery bytes: Fp of BLS12-381`, which read the bytes at the two moduli that are left.
+The share of products whose final subtraction fires comes from the numbers now (`Mont.finalSubtraction`), since there are no rows on limbs to simulate.
+
+Two changes of upstream changed what a property compares with:
+
+- Mainnet activates Glamsterdam at 1800974423 (#6823).
+  The table of the oracle has that time, the `amsterdamTime` of the genesis file of eth-clients/mainnet at the commit that `tests/sources.toml` pins; EIP-7773 gives mainnet no time yet.
+  Without it `active fork: mainnet` and `network constants: mainnet` failed, with Glamsterdam on one side and BPO2 on the other.
+- Hegotá left master (#6784): the last fork is Glamsterdam, and the lists of forks have 28 names.
+
 ## On upstream master of 2026-12-11
 
 The driver was last run on upstream master of 2026-12-11.
