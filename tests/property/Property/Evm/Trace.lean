@@ -35,7 +35,6 @@ def errorName : EvmError → String
   | .state _ => "state error"
   | .unspecifiedOpcode _ => "unspecified opcode"
   | .encoding _ => "encoding error"
-  | .forkNotYetSpecified _ => "fork not specified"
   | .wordOverflow _ => "word overflow"
   | .unknownBlockHash _ => "unknown block hash"
 
