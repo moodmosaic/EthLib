@@ -661,6 +661,68 @@ Notes, none a finding:
 - py-trie reads 16.7% of the tries that Appendix D never builds, and gives what their nodes say.
   It refuses every node in bytes that RLP does not write, as EthLib does.
 
+### The range of a trie
+
+The ground truth is the trie: a claimed run of entries from a start is right exactly when it is every key of the trie from the start to its last key, in order, each with its value.
+
+| Property | EthLib definitions | What it compares | Result at 1,000 cases |
+| --- | --- | --- | --- |
+| a range of a trie is accepted exactly when it is true | `verifyRange`, `checkSubtree`, `rangePlace`, `lookupNode` | the truth of the claim by a plain search; now also the start moved back past a key or past the first entry, and the nodes of the two paths in a trie of another root | pass |
+| a range over a node out of shape is refused where the check reads it | `verifyRange`, `checkSubtree`, `lookupNode`, `decodeNode`, `patricialize` | a writer here of the trie of Appendix D, whose root is EthLib's; one node on the path of a key reshaped; a true range with every node as its proof; refused when the reshaped node lies on an end of the range or between the ends, by the numbers of the keys, and judged as the trie in shape when it lies outside | pass |
+
+The honest ranges and the lies of the first property, each with its share over 3,000 cases:
+
+| Case | Share |
+| --- | --- |
+| true, the whole trie, with nodes or with none | 8.8%, 5.2% |
+| true, no entry in a trie with keys | 13.1% |
+| true, one entry of several | 14.7% |
+| true, a part that ends at the last key of the trie | 11.8% |
+| the start is a key; between two keys; below every key; above every key | 30.2%; 21.2%; 22.9%; 16.4% |
+| an entry left out; a value changed; an entry added; two swapped; one twice; an empty value | 5.0% to 6.4% each |
+| the start moved back past a key of the trie | 3.8% |
+| the start moved past the first entry | 4.7% |
+| the nodes of a trie of another root | 5.0% |
+
+The four reshapings of the second property keep every key and value, under another root:
+
+| Reshaping | Read on an end | Read between the ends | EthLib refuses with |
+| --- | --- | --- | --- |
+| a leaf under an extension | 7.8% | 3.6% | `extensionChild`, `mismatch` |
+| a leaf under a branch of one child | 8.6% | 3.3% | `sparseBranch`, `mismatch` |
+| an extension cut in two | 9.3% | 0.6% | `extensionChild`, `mismatch` |
+| a child held the other way from its size | 14.6% | 1.3% | `inlineNode`, `hashedNode`, `mismatch` |
+
+The reshaped node lay before the start in 7.2% of the cases and after the last key in 4.0%, and the trie was in shape in 31.3%.
+
+Each fault below was seeded in `EthLib/Execution/Trie/Range.lean`, and the two properties run at 2,000 cases.
+
+| Fault | Fails | After |
+| --- | --- | --- |
+| every node on an end may be held by hash at any size, as the root | out of shape | 57 tests |
+| the child of an extension on an end is not checked to be a branch | out of shape | 1 |
+| the node that the entries build under an extension is not checked to be a branch | out of shape | 567 |
+| a subtree after the range never says that a key follows | a range of a trie; out of shape | 1; 29 |
+| a subtree between the ends is not compared with what the entries build | a range of a trie; out of shape | 4; 7 |
+| with no node, any entries pass as the whole trie | a range of a trie | 71 |
+| an entry below the start is not refused | a range of a trie | 209 |
+
+Two more changes of the file change no answer, so no property can fail on them:
+
+- `.before => .ok false`, a subtree before the start that may hold entries.
+  An entry under such a subtree is below the start, and `verifyRange` refuses it as `beforeStart` before the walk.
+- `return false` for `return right.any (· < key)`, a leaf on an end that never counts as a key after the range.
+  The leaf sits at a prefix of an end, and no entry shares that prefix where the line is reached.
+  A key above the last entry would then share the prefix with the start, and so would every key between them, the last entry too.
+  So the expression is false wherever it is reached, and both properties passed 2,000 cases on the change.
+
+Notes, none a finding:
+
+- The check reads the nodes on the two paths and compares what lies between them, and a subtree outside the range is a reference that it never opens.
+  A node out of shape there changes no answer: the range was accepted as true in each of those 11.2% of the cases.
+  An extension on an end whose run leaves the range is one of them, whatever it holds by hash.
+- A false claim that leaves out the entries under an extension is refused as `extensionChild` where `mismatch` would say more, in 0.5% of the cases; #7186 lists it as an open question.
+
 ## The second rebase of 2026-12-23
 
 The branch was rebased onto upstream master `dd3c28931`.

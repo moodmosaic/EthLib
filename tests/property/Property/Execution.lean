@@ -2,6 +2,7 @@ import Property.Execution.Tx
 import Property.Execution.Trie
 import Property.Execution.Forged
 import Property.Execution.Range
+import Property.Execution.ForgedRange
 import Property.Execution.Blocks
 import Property.Execution.State
 
@@ -82,7 +83,9 @@ def main (args : List String) : IO UInt32 := do
       (edgeLeaf oracle).withTests cases),
     ("the empty proof shows absence in the empty trie", (emptyTrieProof oracle).withTests cases),
     ("a range of a trie is accepted exactly when it is true",
-      (rangeProof oracle).withTests cases)] selection
+      (rangeProof oracle).withTests cases),
+    ("a range over a node out of shape is refused where the check reads it",
+      reshapedRange.withTests cases)] selection
   let proofs ← checkGroup "execution: account proofs" [
     ("an answer of eth_getProof holds exactly when it is true", accountProofs.withTests cases),
     ("go-ethereum's answer for a slot of an empty storage holds",
