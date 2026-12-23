@@ -213,7 +213,10 @@ def full_block(spec, fork, state, words):
     count = len(state.validators)
 
     def bounded(wanted, limit):
-        """Before Gloas a list of a block has a limit in its type, and holds no more."""
+        """Before Gloas a list of a block holds no more than its limit.
+
+        From Gloas it may, and the reference then refuses the block as it reads it.
+        """
         return wanted if gloas else min(wanted, int(getattr(spec, limit)))
 
     suffix = "_ELECTRA" if ops.since(fork, "electra") else ""
@@ -268,33 +271,36 @@ def full_block(spec, fork, state, words):
 
     slot = int(state.slot)
     for _ in range(proposer_slashings):
-        body.proposer_slashings.append(
-            ops.proposer_slashing(spec, fork, state, [pick(slashable), slot, 0, 1, 1, 0, 0])
+        ops.grow(
+            body.proposer_slashings,
+            ops.proposer_slashing(spec, fork, state, [pick(slashable), slot, 0, 1, 1, 0, 0]),
         )
     for i in range(attester_slashings):
         pair = f"{pick(slashable)},{pick(slashable)}"
-        body.attester_slashings.append(
-            ops.attester_slashing(spec, fork, state, [f"{i % 3},1,1,1,1", pair, "="])
+        ops.grow(
+            body.attester_slashings,
+            ops.attester_slashing(spec, fork, state, [f"{i % 3},1,1,1,1", pair, "="]),
         )
     delay = int(spec.MIN_ATTESTATION_INCLUSION_DELAY)
     for i in range(attestations):
         back = delay + i
         if back > slot:
             break
-        body.attestations.append(
-            ops.attestation(spec, fork, state, [back, 0, seed + i, 1, 1, 1, 1, 1, 0, 0])
+        ops.grow(
+            body.attestations,
+            ops.attestation(spec, fork, state, [back, 0, seed + i, 1, 1, 1, 1, 1, 0, 0]),
         )
     for deposit in made_deposits:
         body.deposits.append(deposit)
     for _ in range(exits):
-        body.voluntary_exits.append(
-            ops.voluntary_exit(spec, fork, state, [pick(exitable), epoch, 1])
+        ops.grow(
+            body.voluntary_exits, ops.voluntary_exit(spec, fork, state, [pick(exitable), epoch, 1])
         )
     if hasattr(body, "bls_to_execution_changes"):
         for i in range(changes):
             index = pick(lambda v: bytes(v.withdrawal_credentials)[0] == 0)
-            body.bls_to_execution_changes.append(
-                ops.bls_change(spec, fork, state, [index, 9, i, 1])
+            ops.grow(
+                body.bls_to_execution_changes, ops.bls_change(spec, fork, state, [index, 9, i, 1])
             )
     requests = getattr(body, "execution_requests", None)
     if requests is not None:
@@ -361,15 +367,19 @@ def prepare(spec, fork, state, call, words):
             raise ops.SkipError() from e
         validate = bool(ops.numbers(words[2])[3])
         return ops.hexof(signed), with_engine(
-            spec, mode, lambda: spec.state_transition(state, signed, validate)
+            spec, mode, lambda: spec.state_transition(state, ops.reread(signed), validate)
         )
     block = full_block(spec, fork, state, words)
     if call == "process_block_full":
-        return ops.hexof(block), with_engine(spec, mode, lambda: spec.process_block(state, block))
+        return ops.hexof(block), with_engine(
+            spec, mode, lambda: spec.process_block(state, ops.reread(block))
+        )
     if call == "process_operations":
         if ops.since(fork, "gloas"):
             parent = state.latest_block_header.slot
-            return ops.hexof(block.body), lambda: spec.process_operations(state, block.body, parent)
+            return ops.hexof(block.body), lambda: spec.process_operations(
+                state, ops.reread(block.body), parent
+            )
         return ops.hexof(block.body), lambda: spec.process_operations(state, block.body)
     if not hasattr(block.body, "execution_payload"):
         raise ops.SkipError()
