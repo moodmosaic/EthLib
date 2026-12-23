@@ -50,6 +50,12 @@ inductive Reshape where
   | splitExtension
   /-- The parent holds the node the other way: by hash though short, or inside though long. -/
   | otherHold
+  /-- A leaf loses its value, and a leaf with the empty value sets no key. -/
+  | emptyLeaf
+  /-- A branch gets a value, though no key of 32 bytes ends at a branch. -/
+  | branchValue
+  /-- An empty slot of a branch gets an item that is no node. -/
+  | stranger
   deriving Repr, BEq
 
 /-- The name of a reshaping, for the labels. -/
@@ -58,6 +64,9 @@ def Reshape.name : Reshape → String
   | .sparseBranch => "a branch of one child"
   | .splitExtension => "an extension onto an extension"
   | .otherHold => "a child held the other way"
+  | .emptyLeaf => "a leaf with an empty value"
+  | .branchValue => "a branch with a value"
+  | .stranger => "an item that is no node"
 
 /-- A trie with the node at a depth of a path reshaped, and the path where the check meets it.
 
@@ -67,11 +76,25 @@ The path is none when the node at that depth has no such reshaping, and the trie
 - An extension that holds such a node by hash is met at the node.
 - A branch of one child is met at the branch.
 - A short child by hash is met at the child, and a long child inside its parent at the parent.
+- A leaf with an empty value is met at the leaf, and a branch with a value at the branch.
+- An item that is no node is met at its slot, the one of the free slots that `slot` counts to.
 -/
-partial def reshapeAt (kind : Reshape) (node : Forged) (path pre : List Nibble) (depth : Nat) :
-    Forged × Option (List Nibble) :=
+partial def reshapeAt (kind : Reshape) (node : Forged) (path pre : List Nibble) (depth : Nat)
+    (slot : Nat := 0) : Forged × Option (List Nibble) :=
   if depth = 0 then
     match kind, node with
+    | .emptyLeaf, .leaf rest value =>
+      if value.isEmpty then (node, none) else (.leaf rest .empty, some pre)
+    | .branchValue, .branch children value =>
+      if value.isEmpty then (.branch children ⟨#[7]⟩, some pre) else (node, none)
+    | .stranger, .branch children value =>
+      let free := (List.finRange 16).filter fun (nibble : Nibble) =>
+        !children.any (·.1 == nibble)
+      match free[slot % max 1 free.length]? with
+      | some nibble =>
+        let item := Forged.broken "a list of one item" (.list [.bytes ⟨#[0x20]⟩])
+        (.branch (children ++ [(nibble, .canonical, item)]) value, some (pre ++ [nibble]))
+      | none => (node, none)
     | .leafUnderExtension, .leaf (nibble :: rest) value =>
       let child := Forged.leaf rest value
       (.extension [nibble] .canonical child,
@@ -91,7 +114,8 @@ partial def reshapeAt (kind : Reshape) (node : Forged) (path pre : List Nibble) 
         if child.isHashed hold then (.extension segment .inside child, some pre)
         else (.extension segment .byHash child, some deeper)
       else
-        let (reshaped, met) := reshapeAt kind child (path.drop segment.length) deeper (depth - 1)
+        let (reshaped, met) :=
+          reshapeAt kind child (path.drop segment.length) deeper (depth - 1) slot
         (.extension segment hold reshaped, met)
     | .branch children value =>
       match path with
@@ -103,7 +127,8 @@ partial def reshapeAt (kind : Reshape) (node : Forged) (path pre : List Nibble) 
               if child.isHashed hold then (child, Hold.inside, some pre)
               else (child, Hold.byHash, some (pre ++ [nibble]))
             else
-              let (reshaped, met) := reshapeAt kind child rest (pre ++ [nibble]) (depth - 1)
+              let (reshaped, met) :=
+                reshapeAt kind child rest (pre ++ [nibble]) (depth - 1) slot
               (reshaped, hold, met)
           (.branch (children.map fun entry =>
             if entry.1 == nibble then (nibble, held, reshaped) else entry) value, met)

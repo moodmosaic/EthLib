@@ -3,6 +3,7 @@ import Property.Execution.Trie
 import Property.Execution.Forged
 import Property.Execution.Range
 import Property.Execution.ForgedRange
+import Property.Execution.TwoChecks
 import Property.Execution.Snap
 import Property.Execution.Blocks
 import Property.Execution.State
@@ -87,6 +88,8 @@ def main (args : List String) : IO UInt32 := do
       (rangeProof oracle).withTests cases),
     ("a range over a node out of shape is refused where the check reads it",
       reshapedRange.withTests cases),
+    ("the range check and the check of one key say the same of one trie",
+      twoChecks.withTests cases),
     ("an account range passes exactly when it follows snap.md",
       (accountRangeServed oracle).withTests cases)] selection
   let proofs ← checkGroup "execution: account proofs" [
