@@ -47,7 +47,7 @@ At v1.7.0-beta.5 the driver ran at its default of 100 cases: its 25 properties p
 | the weak subjectivity period of phase 0 | plain | `phase0PeriodEpochs` | the formula of `weak-subjectivity.md` in `Nat`, with the churn alone for large balances (finding 5) | 1,000 | pass |
 | the weak subjectivity period of Electra | plain | `balanceChurnPeriod` | the Electra formula in `Nat`, with its 64-bit bounds | 1,000 | pass |
 | `on_attestation` takes every vote that the pyspec takes, at fulu and phase0 | `StateMachine`, group `forkchoice: findings` | `Store.onAttestation` | pyspec | 2 x 1,000 | fails by design (finding 1) |
-| gossip judges a vote as the pyspec does, at fulu and phase0 | `StateMachine`, group `forkchoice: findings` | `validateGossipMessage` for attestations and aggregates | pyspec | 2 x 300 | fails by design (finding 4) |
+| gossip judges a vote as the pyspec does, at fulu and phase0 | `StateMachine`, group `forkchoice: findings` | `validateGossipMessage` for attestations and aggregates | pyspec | 2 x 1,000 | fails by design (finding 4) |
 | the weak subjectivity period of phase 0 is that of the text | plain, group `forkchoice: findings` | `phase0PeriodEpochs` | the formula of `weak-subjectivity.md` in `Nat`, as it is | 300 | fails by design (finding 5) |
 
 ### The store and gossip machine
@@ -211,11 +211,15 @@ EthLib accepts it, and the pyspec rejects it with `attester is not a member of t
 
 The main machine leaves the gossip check of such a vote out (the oracle's `vote_gossip`), and still sends the vote to `on_attestation`.
 
+The two properties run 1,000 sequences or more.
+At 300 the one at fulu found no such vote in 3 runs of 17, and the driver then exits 1.
+Where it found one it took 55 to 281 sequences, and the one at phase0 took 41 to 170 in all 17.
+
 To see it again, the second line for the second kind alone:
 
 ```bash
-HEDGEHOG_ONLY="gossip judges" lake exe forkchoice-property 300
-HEDGEHOG_ONLY="gossip judges" FC_KEEP=committees lake exe forkchoice-property 300
+HEDGEHOG_ONLY="gossip judges" lake exe forkchoice-property 1000
+HEDGEHOG_ONLY="gossip judges" FC_KEEP=committees lake exe forkchoice-property 1000
 ```
 
 ### 5. The weak subjectivity period of phase 0 takes the churn alone (OPEN: documented and deliberate)
