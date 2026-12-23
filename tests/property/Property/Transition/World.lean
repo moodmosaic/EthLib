@@ -581,7 +581,7 @@ def runTransaction {fork : Fork} (env : BlockEnvironment fork) (index : Nat)
           | .ok bytes => hex bytes
           | .error e => reprStr e
         | none => "none"
-      let error := (after.results.getLast?.map (·.error)).getD none
+      let error := (after.transactionResults.getLast?.map (·.error)).getD none
       -- From Glamsterdam a block counts two kinds of gas, and the oracle answers both.
       let gas := if fork ≥ .glamsterdam then s!"{after.gas.execution}/{after.gas.state}"
         else toString after.gas.execution
