@@ -92,10 +92,13 @@ def main (args : List String) : IO UInt32 := do
         (OptimisticProperty.madhouse fork name oracle long).withTests cases))]
   let groups := groups ++ [
     ("pure", pureProperties oracle cases)]
-  -- The pinned consensus-specs carries the two post-release fixes EthLib also has, so
-  -- only the sync committee refusal remains a deliberate difference.  The other groups
-  -- compare with a reference given EthLib's choice there; this property compares with
-  -- the pinned function as it is and must fail.
+  -- The pinned consensus-specs carries the two post-release fixes that EthLib also has.
+  --
+  -- So only the sync committee refusal remains a deliberate difference.
+  --
+  -- The other groups compare with a reference given EthLib's choice there.
+  --
+  -- This property compares with the pinned function as it is, and must fail.
   let pinned (index : Nat) : Property IO :=
     (callProperty oracle worlds "standin" standIn pinnedDuties index
       (filled genBlockState)).withTests (max cases 300)

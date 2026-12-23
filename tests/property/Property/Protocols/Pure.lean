@@ -62,8 +62,9 @@ def shuffleAnywhere (oracle : Oracle) : Property IO := propertyM do
     classify "a count above 2^24" (count > 2 ^ 24)
     classify "a count above 2^32" (count > 2 ^ 32)
     classify "no round" (rounds == 0)
-    -- EthLib refuses a count above `2^40` when a round runs; with no round,
-    -- no bucket number is hashed and the reference has no bound of its own.
+    -- EthLib refuses a count above `2^40` when a round runs.
+    --
+    -- With no round, no bucket number is hashed and the reference has no bound of its own.
     if count > 2 ^ 40 && rounds > 0 then got === "error"
     else
       got === (← oracle.ask ["pp_shuffle", toString rounds, toString count, hex seed,
