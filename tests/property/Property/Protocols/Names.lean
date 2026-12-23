@@ -69,7 +69,9 @@ def setPreset (preset : Preset) (name : String) (value : Nat) : Preset :=
   | "SYNC_COMMITTEE_SIZE" => { preset with SYNC_COMMITTEE_SIZE := v }
   | "EPOCHS_PER_SYNC_COMMITTEE_PERIOD" =>
     if h : v ≠ 0 then
-      let p := { preset with EPOCHS_PER_SYNC_COMMITTEE_PERIOD := v, EPOCHS_PER_SYNC_COMMITTEE_PERIOD_ne_zero := h }
+      let p := { preset with
+        EPOCHS_PER_SYNC_COMMITTEE_PERIOD := v
+        EPOCHS_PER_SYNC_COMMITTEE_PERIOD_ne_zero := h }
       { p with UPDATE_TIMEOUT := preset.SLOTS_PER_EPOCH * v }
     else preset
   | "MIN_SYNC_COMMITTEE_PARTICIPANTS" => { preset with MIN_SYNC_COMMITTEE_PARTICIPANTS := v }
