@@ -311,7 +311,7 @@ def auth (oracle : Oracle) : Property IO := propertyM do
     (← oracle.ask ["rlpx_auth", secretHex staticB, hex packet]) === want
     match Rlpx.readAuth (Fin.ofNat _ staticB) packet with
     | .error _ => failWith "readAuth"
-    | .ok (msg, remoteStatic, remoteEphemeral) =>
+    | .ok ⟨msg, remoteStatic, remoteEphemeral⟩ =>
       ensure (msg.initiatorNonce == nonce && remoteStatic == publicOf staticA &&
         remoteEphemeral == publicOf ephemeralA) "readAuth reads other values"
 

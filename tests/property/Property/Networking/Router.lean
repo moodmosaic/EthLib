@@ -24,6 +24,7 @@ The model is written from gossipsub v1.0, v1.1 and v1.2:
 - The gossip of each peer that the spam limits of v1.1 count.
 - The messages that each peer said it does not want, by the IDONTWANT of v1.2.
 - The peers on an outbound connection, which a peer leaves when it disconnects.
+- The peers whose first RPC arrived, which the router records for the extensions of v1.3.
 
 Each command says what the specification asks of the router's answer.
 
@@ -134,6 +135,8 @@ structure World where
   unwanted : List ((Nat × UInt8) × Nat) := []
   /-- The peers on an outbound connection. -/
   outbound : List Nat := outboundPeers
+  /-- The peers whose first RPC arrived since they connected, newest first. -/
+  heard : List Nat := []
   /-- The messages delivered to the application, for the report. -/
   delivered : Nat := 0
 
@@ -166,6 +169,15 @@ def fanoutPeers (w : World) (t : String) : List Nat := (peersOf w.router.fanout 
 The peer is not explicit, its score is not negative, and it has no backoff. -/
 def graftable (w : World) (t : String) (i : Nat) : Bool :=
   i ∉ explicitPeers && i < 8 && w.backoffEnd t i ≤ w.now
+/-- The world once an RPC of a peer arrived, read or ignored.
+
+v1.3: the router records the extensions of the first RPC of a peer, and no command sends any. -/
+def hears (w : World) (i : Nat) : World :=
+  if i ∈ w.heard then w
+  else
+    { w with
+      heard := i :: w.heard
+      router := { w.router with peerExtensions := (peer i, none) :: w.router.peerExtensions } }
 
 end World
 
@@ -206,6 +218,9 @@ def invariants (w : World) : TestT IO Unit := do
     r.seen.contains w.now (params.seen_ttl * 1000) (idOf key) === w.isSeen key
     ensure (r.mcache.get (idOf key) == w.cached key) s!"the message cache differs at ID {k}"
   r.outbound.map index === w.outbound
+  -- v1.3: the router holds the first RPC of each peer that sent one, here without extensions.
+  r.peerExtensions.map (fun e => (index e.1, e.2.isSome)) === w.heard.map (·, false)
+  ensure r.peerPartial.isEmpty "the router holds what a peer said of partial messages"
   -- v1.1, spam protection: the router counts the gossip of each peer.
   for i in List.range peerCount do
     countOf r.counts.ihaves (peer i) === w.ihavesOf i
@@ -231,11 +246,15 @@ def showEvents (es : List (PeerId × ScoreEvent)) : List String :=
     match e with
     | .graft t => s!"{index p} graft {t}"
     | .prune t => s!"{index p} prune {t}"
-    | .first t id .accept => s!"{index p} first {t} {id[0]} accept"
-    | .first t id (.ignore _) => s!"{index p} first {t} {id[0]} ignore"
-    | .first t id (.reject _) => s!"{index p} first {t} {id[0]} reject"
+    | .firstDelivery t id .accept => s!"{index p} first {t} {id[0]} accept"
+    | .firstDelivery t id (.ignore _) => s!"{index p} first {t} {id[0]} ignore"
+    | .firstDelivery t id (.reject _) => s!"{index p} first {t} {id[0]} reject"
     | .duplicate t id => s!"{index p} duplicate {t} {id[0]}"
     | .graftInBackoff t => s!"{index p} graft in backoff {t}"
+    -- No command of the scenario sends extensions or partial messages, so these stay unseen.
+    | .extensionsAfterFirst => s!"{index p} extensions after the first RPC"
+    | .unrequestedPartial => s!"{index p} unrequested partial"
+    | .partialDelivery t _ => s!"{index p} partial {t}"
 
 /-- An RPC from a peer, and what it gave. -/
 def rpc (w : World) (i : Nat) (r : Rpc) : RouterState × RouterOutput :=
@@ -248,7 +267,9 @@ def silent (out : RouterOutput) : TestT IO Unit := do
   showControl out.control === []
   showEvents out.events === []
 
-/-- A graylisted peer is ignored: nothing changes and nothing is sent. -/
+/-- A graylisted peer is ignored: nothing is sent.
+
+Nothing changes but the record of its first RPC. -/
 def ignored (w : World) (s : RouterState) (out : RouterOutput) : TestT IO World := do
   ensure (s == w.router) "the RPC of a graylisted peer changes the router"
   silent out
@@ -286,6 +307,7 @@ structure Subscribe where
 instance : Command Subscribe World Unit IO where
   apply _ c w := do
     let (s, out) := rpc w c.peer { subscriptions := [{ subscribe := c.on, topicId := c.topic }] }
+    let w := w.hears c.peer
     if c.peer = 11 then ignored w s out else
     silent out
     let subs := w.subs.filter (· != (c.peer, c.topic))
@@ -307,6 +329,7 @@ instance : Command Receive World Unit IO where
   apply _ c w := do
     let m := message c.topic c.key c.verdict
     let (s, out) := rpc w c.peer { publish := [m] }
+    let w := w.hears c.peer
     if c.peer = 11 then ignored w s out else
     showControl out.control === []
     ensure out.answers.isEmpty "an answer to no IWANT"
@@ -350,6 +373,7 @@ structure Graft where
 instance : Command Graft World Unit IO where
   apply _ c w := do
     let (s, out) := rpc w c.peer { control := { graft := [{ topicId := c.topic }] } }
+    let w := w.hears c.peer
     if c.peer = 11 then ignored w s out else
     ensure (out.forward.isEmpty && out.answers.isEmpty && out.delivered.isEmpty)
       "a message goes out"
@@ -382,9 +406,15 @@ instance : Command Graft World Unit IO where
       let w := { w with router := s }.setBackoff c.topic c.peer extended
       invariants w
       pure w
-    else if (standing (peer c.peer)).negative then
-      -- Score Thresholds: a peer with a negative score stays out of the mesh,
-      -- gets a PRUNE with the pruning backoff and no peers, and has its backoff raised.
+    else if (standing (peer c.peer)).negative ||
+        (c.peer ∉ mesh && params.D_high ≤ mesh.length && c.peer ∉ w.outbound) then
+      -- Score Thresholds: a peer with a negative score stays out of the mesh.
+      --
+      -- It gets a PRUNE with the pruning backoff and no peers, and has its backoff raised.
+      --
+      -- v1.1, outbound quotas: at D_high or above, only an outbound peer is accepted.
+      --
+      -- EthLib's choice: a GRAFT that the quota declines gets the same PRUNE and backoff.
       showControl out.control ===
         [s!"{c.peer} PRUNE {c.topic} {(choices w.flood).pruneBackoffS}"]
       showEvents out.events === []
@@ -395,8 +425,8 @@ instance : Command Graft World Unit IO where
       pure w
     else
       showControl out.control === []
-      -- v1.1, outbound quotas: at D_high or above, only an outbound peer is accepted.
-      let accepted := c.peer ∉ mesh && (mesh.length < params.D_high || c.peer ∈ w.outbound)
+      -- A peer already in the mesh stays there, and any other joins at its end.
+      let accepted := c.peer ∉ mesh
       after === (if accepted then mesh ++ [c.peer] else mesh)
       showEvents out.events === (if accepted then [s!"{c.peer} graft {c.topic}"] else [])
       let w := { w with router := s }
@@ -415,6 +445,7 @@ instance : Command Prune World Unit IO where
   apply _ c w := do
     let (s, out) := rpc w c.peer
       { control := { prune := [{ topicId := c.topic, backoff := c.backoff }] } }
+    let w := w.hears c.peer
     if c.peer = 11 then ignored w s out else
     silent { out with events := [] }
     if !w.joined.contains c.topic then
@@ -445,6 +476,7 @@ instance : Command IHave World Unit IO where
     let ids := c.keys.map (fun k => (idOf k).toBytes) ++ if c.short then [⟨#[1, 2, 3]⟩] else []
     let (s, out) := rpc w c.peer
       { control := { ihave := [{ topicId := c.topic, messageIds := ids }] } }
+    let w := w.hears c.peer
     if c.peer = 11 then ignored w s out else
     ensure ({ s with counts := w.router.counts } == w.router)
       "an IHAVE changes more of the router than its counts"
@@ -484,6 +516,7 @@ instance : Command IWant World Unit IO where
   apply _ c w := do
     let ids := c.keys.map fun k => (idOf k).toBytes
     let (s, out) := rpc w c.peer { control := { iwant := [{ messageIds := ids ++ [⟨#[9]⟩] }] } }
+    let w := w.hears c.peer
     if c.peer = 11 then ignored w s out else
     ensure ({ s with counts := w.router.counts } == w.router)
       "an IWANT changes more of the router than its counts"
@@ -519,6 +552,7 @@ instance : Command IDontWant World Unit IO where
       keys.map (fun k => (idOf k).toBytes) ++ if c.short then [⟨#[1, 2, 3]⟩] else []
     let (s, out) := rpc w c.peer
       { control := { idontwant := c.messages.map fun keys => { messageIds := ids keys } } }
+    let w := w.hears c.peer
     if c.peer = 11 then ignored w s out else
     silent out
     ensure ({ s with counts := w.router.counts, dontSend := w.router.dontSend } == w.router)
@@ -561,14 +595,18 @@ instance : Command Disconnect World Unit IO where
     -- The router keeps the backoffs of the peer, the counts of its gossip and what it has seen.
     ensure ({ s with mesh := w.router.mesh, fanout := w.router.fanout,
                      peerTopics := w.router.peerTopics, outbound := w.router.outbound,
-                     dontSend := w.router.dontSend } == w.router)
+                     dontSend := w.router.dontSend,
+                     peerExtensions := w.router.peerExtensions } == w.router)
       "a peer that disconnects changes more of the router than what the router holds of it"
     -- It forgets the subscriptions of the peer, its outbound connection and its IDONTWANTs.
+    --
+    -- v1.3: it also forgets the first RPC of the peer, so the next one is a first RPC again.
     let w := { w with
       router := s
       subs := w.subs.filter (·.1 != c.peer)
       outbound := w.outbound.filter (· != c.peer)
-      unwanted := w.unwanted.filter (·.1.1 != c.peer) }
+      unwanted := w.unwanted.filter (·.1.1 != c.peer)
+      heard := w.heard.filter (· != c.peer) }
     invariants w
     pure w
   label c := s!"DISCONNECT(peer {c.peer})"
