@@ -17,7 +17,7 @@ open Hedgehog Support EthLib EthLib.Base
 namespace KernelsProperty.Chain
 
 /-- Every fork, in the order of the type. -/
-def forks : List Fork := (List.range (Fork.hegota.ctorIdx + 1)).map Fork.ofNat
+def forks : List Fork := (List.range (Fork.last.ctorIdx + 1)).map Fork.ofNat
 
 /-- Any fork. -/
 def genFork : Gen Fork := Gen.element forks
@@ -184,8 +184,10 @@ def blobScheduleAt : Property IO := pureIO do
     (Gen.zip key (Gen.zip (genActivation 3) genSchedule)))
   let (number, timestamp) ← forAll (Gen.zip (Gen.nat (.constant 0 7)) (Gen.nat (.constant 0 7)))
   let fork ← forAll (Gen.element (forks.filter (Fork.dencun ≤ ·)))
-  let config : ChainConfig := { chainId := 1, depositContractAddress := Vector.replicate 20 0,
-                                activations := [], blobSchedules := schedules }
+  let config : ChainConfig := {
+    chainId := 1, depositContractAddress := Vector.replicate 20 0, activations := []
+    blobSchedules := schedules.map fun (fork, activation, blobSchedule) =>
+      { fork, activation, blobSchedule } }
   let want := schedules.foldl (fun (best : Option BlobSchedule) (_, a, s) =>
     let reached : Bool := match a with
       | .block n => n ≤ number
