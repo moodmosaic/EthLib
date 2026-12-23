@@ -20,6 +20,8 @@ Upstream has since fixed it, in pull request #3405 for issue #3386.
 This branch is rebased on that fix, so the two properties of the finding pass here, in the passing groups.
 One disagreement with the reference stands since the rebase of 2026-12-11: from its Amsterdam fork execution-specs reads a legacy transaction that a block body holds as a byte string, and EthLib refuses that form at every fork, by EIP-2718.
 Upstream chose this in pull request #5115, for issue #5093, and the property of it is in the group that must fail.
+A second finding stands since round 5: the range check still counts a leaf with an empty value after the last end of a range as a key, where the check of one key shows none and the changelog entry of pull request #7189 says that it no longer does.
+Its property is in the group that must fail too.
 Two places where EthLib and the reference decode differently, with the same verdict on the transaction, are listed as notes.
 
 ## What was tested
@@ -84,6 +86,51 @@ Classification: a deviation from the reference that EthLib states, with EIP-2718
 - The passing property "a transaction in a block body is the reference's" now holds EthLib to its refusal for this form from Glamsterdam, and to the reference for every other form and fork.
 
       HEDGEHOG_ONLY="legacy transaction as a byte string" lake exe execution-property 100
+
+### OPEN: a leaf with an empty value off the two paths of a range is still a key to the range check
+
+Since #7177 `verifyProof` reads a leaf with an empty value as no value, and #7189 says that the range check now reads it as the check of one key does.
+On master `1955a142c` it does so only where the leaf lies on the path of an end of the range.
+A leaf with an empty value after the last end still counts as a key after the range, and `verifyProof` over the same nodes shows no key there.
+The changelog entry of #7189 says: "Such a leaf after the last end no longer counts as a key after the range."
+
+Classification: `verifyRange` and `verifyProof` disagree on a trie that Appendix D never builds, and a changelog entry states an answer that master does not give.
+No trie that Appendix D builds holds such a leaf, so no root of a state or storage trie does, and no honest range is judged wrongly.
+No theorem is contradicted: `verifyRange_sound` says of the answer "which the theorem does not say the trie holds" (`EthLib/Execution/Proofs/Trie/RangeBinding.lean:723`).
+
+- Definition: the case `.after` of `checkSubtree`, `EthLib/Execution/Trie/Range.lean:151`, which answers `reference != .bytes .empty` and opens no node.
+  #7189 changed the case of a leaf on the path of an end, lines 172 to 174, and no other line about a leaf.
+  The doc comment of `verifyRange`, line 212, says: "It returns whether the trie holds a key after the last entry."
+- The smallest trie: a branch at the root with two leaves, the key of 32 bytes `0x11` with the value `0x07` at nibble 1, and the key `0x51` then 31 bytes `0x11` with the empty value at nibble 5.
+  Its root is `a6f5d60b364efc0854da4ab144e8babd6dde8f48e8a60e9d5f5451f805f95fb5`, and its three nodes are the branch and the two leaves:
+
+      f85180a0181ad2057167bf56d24c7f0bac4f2beaee1ae2c1bd9f57a5039dbe5d1371ee80808080a05f0a3c609b42886755e0e1316b6ead6e2c1ca5f1e9fc7c3dd5ecac563487c9a88080808080808080808080
+      e2a0311111111111111111111111111111111111111111111111111111111111111107
+      e2a0311111111111111111111111111111111111111111111111111111111111111180
+
+- `verifyRange` of that root from zero, with the one entry `0x11..11 = 07` and the three nodes: `Except.ok true`, a key follows.
+- `verifyProof` of `0x5111..11` against that root, with the branch and the third node: `Except.ok none`, and the trie has no other node after the entry.
+  `verifyProof` of `0x11..11` with the branch and the second node: `Except.ok (some #[7])`.
+- The leaf inside a branch that the range check decodes gives the same answer.
+  The root `962487410388a3c62496b7a10b193020e522ef9b4b272df4df59a522a165ad4a` is one node of 56 bytes: an extension of 62 nibbles `1` onto a branch that holds two leaves inside it, the key of 32 bytes `0x11` with the value `0x07`, and the key that ends in `0x51` with the empty value.
+
+      f7a00011111111111111111111111111111111111111111111111111111111111111d580c23107808080c231808080808080808080808080
+
+  `verifyRange` from zero with the entry of the first key and that node: `Except.ok true`.
+  `verifyProof` of the second key with that node: `Except.ok none`.
+- Both tries give the same answers on `dd3c28931`, before #7189: the case `.after` is as it was.
+- No input was found that shows the answer which the changelog names.
+  On the path of an end the check before #7189 never counted a leaf as a key after the range: the notes of round 4 give the reason, under the faults of `Trie/Range.lean`.
+  With #7189 undone, and the property of round 5 changed to let a leaf with an empty value on an end be refused, no rule failed in 50,000 cases.
+  A leaf with an empty value after the last end counted as a key in 2.3% of them, as on master.
+- The same leaf between the two ends is refused as `mismatch`, as before #7189.
+  For the smallest trie with no entry: from `0x20` then 31 bytes `0x11` the answer is `mismatch`, and from `0x50` then 31 bytes `0x11`, whose path enters the leaf, it is `Except.ok false`.
+  This follows the rule that `Range.lean` states, that a subtree between the two paths is the one that the entries build, so it is counted and not held as a finding.
+- What would decide it: whether the range check is to read such a leaf as no key wherever it has the node, inside a branch on an end or among the proof nodes, or the changelog entry and the doc comment are to say that any reference after the last end counts as a key.
+- The property "the range check and the check of one key say the same of one trie" passes: it lets the range check say that a key follows where a node out of shape lies after the last end, and counts each such case.
+  The property of the group that must fail asks for no key after the range, on a trie of two keys with the leaf of the second emptied, held by its hash or inside a branch on the path of the last end.
+
+      HEDGEHOG_ONLY="finding: a leaf with an empty value" lake exe execution-property 100
 
 ### FIXED: the proof of a key in the empty trie
 

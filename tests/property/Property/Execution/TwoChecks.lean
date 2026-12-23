@@ -106,6 +106,7 @@ When the range check accepts the claim:
 - With no key after the range, the proof of each later key shows no value, and none is refused.
 - With a key after the range, the proof of a later key shows a value.
   A node out of shape after the last end is the exception: the range check opens no node there.
+  For a leaf with an empty value that exception is a finding, which `emptyLeafAfter` holds.
 
 A claim that the proof of each key shows is refused only over a node out of shape that is read:
 
@@ -314,5 +315,55 @@ def twoChecks : Property IO := propertyM do
       if agrees && !isRead then
         failWith s!"the range check refuses a range that the proof of each key shows: \
           {errorName error}"
+
+/-- A leaf with an empty value after the last end is no key after the range: this fails.
+
+The trie holds two keys, and the leaf of the second is then written with an empty value.
+
+The two keys part at their first byte, or at their last one after 31 bytes that they share.
+
+The check of one key shows the first key with its value, and no value for any later key.
+
+So the range from zero with the first key as its one entry is true, and no key follows it.
+
+`verifyRange` accepts that range, and says that a key follows.
+
+The leaf is held by its hash, or it lies inside a branch that the range check decodes. -/
+def emptyLeafAfter : Property IO := propertyM do
+  let stem ← forAllWith hex (genBytesN 31)
+  let low ← forAll (Gen.nat (.constant 0 254))
+  let high ← forAll (Gen.nat (.constant (low + 1) 255))
+  let deep ← forAll Gen.bool
+  let value ← forAllWith hex genRangeValue
+  pure do
+    let keyOf (byte : Nat) : RangeKey :=
+      if deep then stem ++ ⟨#[UInt8.ofNat byte]⟩ else ⟨#[UInt8.ofNat byte]⟩ ++ stem
+    let (first, second) := (keyOf low, keyOf high)
+    let built := builtNode [(nibblesOf first, value), (nibblesOf second, value)] 0
+    let path := nibblesOf second
+    -- The leaf of the second key, wherever its path ends, gets the empty value.
+    let some depth := (List.range 12).find? fun depth =>
+        (reshapeAt .emptyLeaf built path [] depth).2.isSome
+      | failWith "the path of the second key ends at no leaf"
+    let (forged, met) := reshapeAt .emptyLeaf built path [] depth
+    let leaf := Forged.leaf (path.drop (met.getD []).length) .empty
+    let encodings := forged.encoding :: forged.hashedBelow
+    let forgedRoot := keccak256 forged.encoding
+    let nodes := encodings.map fun encoded => (keccak256 encoded, encoded)
+    annotate s!"trie: {forged.text}"
+    annotate s!"nodes: {" ".intercalate (encodings.map hex)}"
+    coverMin 15 "the leaf is held by its hash" (leaf.isHashed .canonical)
+    coverMin 15 "the leaf lies inside a branch on the path of the last end"
+      (!leaf.isHashed .canonical)
+    -- What the check of one key shows: the first key, and nothing after it.
+    proofAnswer (askKey nodes forgedRoot first 70 []) === hex value
+    for later in [second, natKey (keyNat first + 1), natKey (keyNat second - 1),
+        natKey (keyNat second + 1), natKey (2 ^ 256 - 1)] do
+      proofAnswer (askKey nodes forgedRoot later 70 []) === "absent"
+    -- The range from zero with the first key alone: no key follows it.
+    let result := verifyRange keccak256 forgedRoot (hashOf (natKey 0)) [(hashOf first, value)]
+      encodings
+    annotate s!"EthLib: {repr result}"
+    result.toOption === some false
 
 end ExecutionProperty
