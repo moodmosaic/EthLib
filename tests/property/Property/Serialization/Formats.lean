@@ -206,7 +206,7 @@ def e2sIndex (oracle : Oracle) : Property IO := propertyM do
     let expected ← oracle.ask ["e2sindex", hex data]
     match got with
     | .ok index =>
-      " ".intercalate (toString index.start :: index.offsets.map toString) === expected
+      " ".intercalate (toString index.startingNumber :: index.offsets.map toString) === expected
     | .error e =>
       expected === "error"
       ensure (e == .indexSize data.size) s!"another error: {repr e}"
