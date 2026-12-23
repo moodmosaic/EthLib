@@ -332,11 +332,16 @@ def Outcome.ofValue {fork : Fork} {ε α : Type} [Repr ε] (show_ : α → Strin
 /-- The outcome of a call that the fork does not have: the driver must not have asked. -/
 def Outcome.absent {fork : Fork} : Outcome fork := .broken "the fork has no such call"
 
-/-- Read the argument that the oracle built, and go on with it. -/
+/-- Read the argument that the oracle built, and go on with it.
+
+From Gloas the oracle also builds a list past its limit, which both sides refuse to read. -/
 def withArgument {fork : Fork} (α : Type) [SszType α] (bytes : ByteArray)
     (next : α → Outcome fork) : Outcome fork :=
   match SszType.deserialize α bytes with
   | .ok a => next a
+  | .error (.overLimit limit actual) =>
+    if .glamsterdam ≤ fork then .refused s!"a list of {actual} elements, past its limit of {limit}"
+    else .broken s!"EthLib does not read the argument of the reference: over the limit {limit}"
   | .error e => .broken s!"EthLib does not read the argument of the reference: {repr e}"
 
 /-- A number of an argument word, where `c+n` and `c-n` are epochs around the current one. -/

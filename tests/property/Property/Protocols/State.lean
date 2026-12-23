@@ -420,9 +420,7 @@ def Outcome.absent : Outcome preset fork := .broken "the fork has no such call"
 
 /-- Read the argument that the oracle built, and go on with it.
 
-From Gloas a list keeps its limit in its type, so EthLib refuses a longer one when it reads it.
-
-The pinned consensus-specs reads such a list, and refuses it later by a count of its own. -/
+From Gloas the oracle also builds a list past its limit, which both sides refuse to read. -/
 def withArgument (α : Type) [SszType α] (bytes : ByteArray)
     (next : α → Outcome preset fork) : Outcome preset fork :=
   match SszType.deserialize α bytes with
