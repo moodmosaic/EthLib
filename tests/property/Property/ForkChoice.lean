@@ -61,7 +61,7 @@ def main (args : List String) : IO UInt32 := do
   --
   -- A short run can miss the vote that shows it, so each runs 300 sequences or more.
   --
-  -- The gossip properties run 1,000 or more, since 300 miss the vote at fulu in one run of six.
+  -- The gossip properties run 1,000 or more, since 300 miss the vote in one run of nine.
   let findings ← checkGroup "forkchoice: findings" [
     ("on_attestation takes every vote that the pyspec takes, at fulu",
       ((machine .fusaka "fulu" oracle (finding := 1)).property (.linear 1 40)).withTests
