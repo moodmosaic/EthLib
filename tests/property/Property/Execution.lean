@@ -19,7 +19,7 @@ A run of 1,000 cases or more also asks the minimums of coverage.
 
 The forks after BPO2 are compared with a later revision of the reference, if it is installed.
 
-The group `execution: findings` then holds the property that must fail.
+The group `execution: findings` holds the properties that must fail, one of them only then.
 -/
 
 open Hedgehog Support ExecutionProperty
@@ -100,11 +100,15 @@ def main (args : List String) : IO UInt32 := do
   let scenarios ← checkGroup "execution: scenarios" (trackerForks.map fun fork =>
     (s!"scenario: the tracker beside state.py at {fork.2}",
       (trackerScenario .madhouse ⟨oracle, fork⟩).withTests cases)) selection
-  -- Each property of this group disagrees with the reference, and must fail: see the findings.
+  -- Each property of this group states what a finding expects, and must fail: see the findings.
   --
-  -- The group does not change the exit code, and needs the later revision of the reference.
-  if late.isSome then
-    let _ ← checkGroup "execution: findings (each must fail)" [
+  -- The group does not change the exit code.
+  --
+  -- Its first property needs the later revision of the reference.
+  let _ ← checkGroup "execution: findings (each must fail)"
+    ((if late.isSome then [
       ("finding: a body holds a legacy transaction as a byte string, from Glamsterdam",
-        (bodyLegacyBytes oracles).withTests (max cases 100))] selection (mustFail := true)
+        (bodyLegacyBytes oracles).withTests (max cases 100))] else []) ++ [
+      ("finding: a leaf with an empty value after the last end is no key after the range",
+        emptyLeafAfter.withTests (max cases 100))]) selection (mustFail := true)
   pure (if ok && tries && proofs && scenarios then 0 else 1)
