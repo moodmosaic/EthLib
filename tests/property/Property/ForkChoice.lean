@@ -60,6 +60,8 @@ def main (args : List String) : IO UInt32 := do
   -- Each property of this group must fail: see findings/forkchoice.md.
   --
   -- A short run can miss the vote that shows it, so each runs 300 sequences or more.
+  --
+  -- The gossip properties run 1,000 or more, since 300 miss the vote at fulu in one run of six.
   let findings ← checkGroup "forkchoice: findings" [
     ("on_attestation takes every vote that the pyspec takes, at fulu",
       ((machine .fusaka "fulu" oracle (finding := 1)).property (.linear 1 40)).withTests
@@ -69,10 +71,10 @@ def main (args : List String) : IO UInt32 := do
         (max cases 300)),
     ("gossip judges a vote as the pyspec does, at fulu",
       ((machine .fusaka "fulu" oracle (finding := 4)).property (.linear 1 40)).withTests
-        (max cases 300)),
+        (max cases 1000)),
     ("gossip judges a vote as the pyspec does, at phase0",
       ((machine .phase0 "phase0" oracle (finding := 4)).property (.linear 1 40)).withTests
-        (max cases 300)),
+        (max cases 1000)),
     ("the weak subjectivity period of phase 0 is that of the text",
       (HelpersProperty.weakSubjectivityPhase0 (churnAlone := false)).withTests (max cases 300))]
     selection (mustFail := true)
