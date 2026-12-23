@@ -261,7 +261,7 @@ def ledgerMachine (long : Bool) :
     body.gas.execution === s.gasUsed
     body.cumulativeGasUsed === s.gasUsed
     body.receipts.length === s.included
-    (List.range 4).map (fun i => ((account i).map (·.nonce)).getD 0) === s.nonces
+    (List.range 4).map (fun i => ((account i).map (·.nonce.toNat)).getD 0) === s.nonces
     (List.range 5).map (fun i => ((account i).map (·.balance.toNat)).getD 0) === s.balances
     -- A short run stays at small sizes, where a sequence is a few transfers.
     cover (if long then 25 else 0) "a transfer entered the block" (s.included > 0)
