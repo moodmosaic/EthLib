@@ -23,7 +23,6 @@ FORKS = [
     "electra",
     "fulu",
     "gloas",
-    "heze",
 ]
 SOURCES = {}
 BUILT = {}

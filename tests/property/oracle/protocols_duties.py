@@ -100,7 +100,7 @@ def prepare(spec, fork, state, call, words):
         return "-", lambda: spec.is_sync_committee_aggregator(proof)
     if call == "get_validators_custody_requirement" and hasattr(spec, call):
         indices = [spec.ValidatorIndex(i) for i in ops.numbers(words[0])] if words else []
-        # The v1.7.0-beta.6 release skips an index outside the registry (#5918), as EthLib does.
+        # The reference skips an index outside the registry (#5918), as EthLib does.
         known = [i for i in indices if i < len(state.validators)]
         return "-", lambda: spec.get_validators_custody_requirement(state, known)
     if call == "process_payload_attestation" and hasattr(spec, call):
