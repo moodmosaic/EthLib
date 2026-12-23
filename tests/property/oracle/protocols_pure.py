@@ -56,7 +56,7 @@ def shuffle(rounds, count, seed, indices):
 
 
 def time(slots, lookahead, period, duration, name, a, b):
-    spec = presets.spec_of("heze", "minimal")
+    spec = presets.spec_of("gloas", "minimal")
     saved = (spec.SLOTS_PER_EPOCH, spec.MAX_SEED_LOOKAHEAD, spec.EPOCHS_PER_SYNC_COMMITTEE_PERIOD)
     config = spec.config
     spec.SLOTS_PER_EPOCH = spec.Slot(slots)
@@ -80,7 +80,7 @@ def time(slots, lookahead, period, duration, name, a, b):
         spec.config = config
 
 
-# From Gloas consensus-specs v1.7.0-beta.6 gives four request lists a limit in their type.
+# From Gloas consensus-specs gives four request lists a limit in their type, since v1.7.0-beta.6.
 # Decoding enforces that limit (consensus-specs#5856), as EthLib does.
 LIMITS = {
     "withdrawals": "MAX_WITHDRAWAL_REQUESTS_PER_PAYLOAD",
@@ -94,7 +94,7 @@ def requests(fork, preset, items, limited=True):
     spec = presets.spec_of(fork, preset)
     try:
         made = spec.get_execution_requests([bytes.fromhex(i) if i != "-" else b"" for i in items])
-        if limited and fork in ("gloas", "heze"):
+        if limited and fork == "gloas":
             for field, limit in LIMITS.items():
                 assert len(getattr(made, field)) <= getattr(spec, limit)
         return bytes(made.hash_tree_root()).hex()

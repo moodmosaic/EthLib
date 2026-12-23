@@ -139,10 +139,8 @@ def operations (world : World) (checks : SignatureChecks) : List (Call world.pre
   ⟨"process_deposit", forksBefore .fusaka,
     genWord (genDepositFields shape ++ [num (Gen.nat (.linear 1 6)), num (Gen.nat (.linear 0 6)),
       num (Gen.frequency [(5, pure 0), (1, pure 1), (1, pure 2)])]), fun fork s _ bytes =>
-    if h : fork < .hegota then
-      withArgument Deposit bytes fun deposit =>
-        .ofState (processDeposit world.config checks h s deposit)
-    else .absent⟩,
+    withArgument Deposit bytes fun deposit =>
+      .ofState (processDeposit world.config checks s deposit)⟩,
   ⟨"process_deposit_request", forksFrom .pectra,
     genWord (genDepositFields shape ++
       [num (Gen.frequency [(3, Gen.nat (.linear 0 20)), (1, pure far)])]),
@@ -311,8 +309,7 @@ def steps (world : World) (checks : SignatureChecks) : List (Call world.preset) 
   plain "process_registry_updates" (allForks) fun _ s =>
     .ofState (processRegistryUpdates world.config s),
   plain "process_slashings" (allForks) fun _ s => .ofState (processSlashings s),
-  plain "process_eth1_data_reset" (forksBefore .hegota) fun fork s =>
-    if h : fork < .hegota then .ofState (processEth1DataReset h s) else .absent,
+  plain "process_eth1_data_reset" allForks fun _ s => .ofState (processEth1DataReset s),
   plain "process_pending_deposits" (forksFrom .pectra) fun fork s =>
     if h : .pectra ≤ fork then .ofState (processPendingDeposits world.config checks s h)
     else .absent,

@@ -215,11 +215,11 @@ def configValues : List (Gen String) := [
 
 /-- The first epoch of each fork: the genesis mostly, sometimes later or never.
 
-Both named configurations leave the forks from Gloas in the far future.
+The minimal configuration leaves Gloas in the far future.
 
 The committees of Gloas are refused before the epoch of the fork, so a case needs it reached. -/
 def forkEpochs : List (Gen String) :=
-  ["ALTAIR", "BELLATRIX", "CAPELLA", "DENEB", "ELECTRA", "FULU", "GLOAS", "HEZE"].map fun name =>
+  ["ALTAIR", "BELLATRIX", "CAPELLA", "DENEB", "ELECTRA", "FULU", "GLOAS"].map fun name =>
     genConfigPair s!"{name}_FORK_EPOCH" (Gen.frequency [(6, pure 0), (1, Gen.nat (.linear 0 40)),
       (1, pure (2 ^ 64 - 1))])
 
