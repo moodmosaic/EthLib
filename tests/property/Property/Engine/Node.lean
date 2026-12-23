@@ -74,7 +74,7 @@ By `paris.md` to `amsterdam.md`, version 1 is for Paris, 2 for Paris and Shangha
 Version 4 is for Prague, 5 for Osaka, and 6 for Amsterdam. -/
 def getPayloadVersionsAt (time : Nat) : List Nat :=
   if time < 1000 then [1, 2] else if time < 2000 then [2] else if time < 3000 then [3]
-  else if time < 4000 then [4] else if time < 7000 then [5] else if time < 8000 then [6] else []
+  else if time < 4000 then [4] else if time < 7000 then [5] else [6]
 
 /-- A version moved by a shift, within the versions that a method has. -/
 def shifted (own : Nat) (shift : Int) (last : Nat) : Nat :=
@@ -317,7 +317,7 @@ instance : Command ForkchoiceCmd Node Oracle IO where
     let got := match result with
       | .error e => s!"E{e.code}"
       | .ok r =>
-        let (status, id) := forkchoiceUpdatedResponse r
+        let ⟨status, id⟩ := forkchoiceUpdatedResponse r
         match status.status with
         | .valid => if status.latestValidHash == some (node.hashOf head) then
             s!"VALID{if id.isSome then "+id" else ""}" else "VALID with another hash"
@@ -365,7 +365,7 @@ instance : Command ForkchoiceCmd Node Oracle IO where
           let value := time * 1000000007
           let stored : StoredPayload := {
             fork := checked.fork
-            built := { block := checked.block, state := emptyState
+            built := { block := checked.block, postState := emptyState
                        requests := requests.map fun r => ⟨r.toArray⟩, blockValue := value
                        blockAccessList := fun _ => ⟨#[0xc0]⟩ }
             bundle := ⟨[], [], []⟩
@@ -373,7 +373,7 @@ instance : Command ForkchoiceCmd Node Oracle IO where
           let build : Build := { id, key, time, parent, stored, params := payloadParams
                                  version := payloadVersion, value, requests }
           pure { node with builds := node.builds ++ [build] }
-        | .ok (.error (status, _)) =>
+        | .ok (.error ⟨status, _⟩) =>
           -- Requests that the generator damaged give no build; the build is then left out.
           annotate s!"  no build: the payload is {status.status.name}"
           pure node

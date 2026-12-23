@@ -40,7 +40,6 @@ FORKS = [
     ("bpo1", 5000),
     ("bpo2", 6000),
     ("glamsterdam", 7000),
-    ("hegota", 8000),
 ]
 ORDER = ["london"] + [name for name, _ in FORKS]
 
@@ -61,7 +60,7 @@ def since(fork, first):
 # V2: shanghai.md, and before Cancun by cancun.md.
 # V3: the time frame of Cancun, cancun.md.
 # V4: the time frame of Prague, prague.md, and of Osaka with its blob forks, by osaka.md.
-# V5: the time frame of Amsterdam, amsterdam.md, and before Bogota by bogota.md.
+# V5: the time frame of Amsterdam, amsterdam.md.
 TAKES = {
     1: {"paris"},
     2: {"paris", "shapella"},

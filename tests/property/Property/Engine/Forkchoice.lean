@@ -249,7 +249,7 @@ def forkchoiceMachine : StateMachine ForkchoiceModel ForkchoiceStep ForkchoiceSu
         s === safe.hash
         f === finalized.hash
         pure sut
-      | .valid applied, .ok (status, newHead) =>
+      | .valid applied, .ok ⟨status, newHead⟩ =>
         status === ⟨.valid, some head.hash⟩
         newHead === (if applied then some head.hash else none)
         if applied then
@@ -257,7 +257,7 @@ def forkchoiceMachine : StateMachine ForkchoiceModel ForkchoiceStep ForkchoiceSu
                           finalized := if finalized == .zero then sut.finalized
                             else some finalized.hash }
         else pure sut
-      | other, .ok (status, newHead) =>
+      | other, .ok ⟨status, newHead⟩ =>
         some status === other.status
         newHead === none
         pure sut
@@ -280,13 +280,13 @@ Version 1 is of Paris and version 2 of Paris and Shanghai, before Cancun by `can
 
 Version 3 takes Cancun and Prague by `prague.md`, and Osaka with its blob forks by `osaka.md`.
 
-`amsterdam.md` ends version 3 at Amsterdam, which version 4 takes, and `bogota.md` ends that one. -/
+`amsterdam.md` ends version 3 at Amsterdam, which version 4 takes. -/
 def attributesTaken (version : Nat) (time : Nat) : Bool :=
   match version with
   | 1 => time < 1000
   | 2 => time < 2000
   | 3 => 2000 ≤ time && time < 7000
-  | _ => 7000 ≤ time && time < 8000
+  | _ => 7000 ≤ time
 
 /-- The version of the structure of the attributes at a time: the one of the fork of the time. -/
 def structureAt (time : Nat) : Nat :=
@@ -401,7 +401,7 @@ def attributesOutcome (c : AttributesCase) : String :=
       c.params with
   | .error e => s!"E{e.code}"
   | .ok result =>
-    let (status, id) := forkchoiceUpdatedResponse result
+    let ⟨status, id⟩ := forkchoiceUpdatedResponse result
     s!"{status.status.name}{if id.isSome then "+id" else ""}"
 
 /-- The answers that the specification allows to an update with payload attributes.

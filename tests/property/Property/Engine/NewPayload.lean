@@ -32,10 +32,10 @@ def testConfig : ChainConfig where
   depositContractAddress := Vector.replicate 20 0
   activations := [(.london, .block 0), (.paris, .block 10), (.shapella, .time 1000),
     (.dencun, .time 2000), (.pectra, .time 3000), (.fusaka, .time 4000), (.bpo1, .time 5000),
-    (.bpo2, .time 6000), (.glamsterdam, .time 7000), (.hegota, .time 8000)]
+    (.bpo2, .time 6000), (.glamsterdam, .time 7000)]
 
 /-- The time from which each fork of the test chain is active. -/
-def forkTimes : List Nat := [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000]
+def forkTimes : List Nat := [1000, 2000, 3000, 4000, 5000, 6000, 7000]
 
 /-- A time on the test chain: at a fork boundary, one second either side of it, or any. -/
 def genForkTime : Gen Nat :=
@@ -188,7 +188,7 @@ def genNewPayloadCase : Gen NewPayloadCase := do
 def newPayloadOutcome (version : Nat) (params : Json) : String :=
   match newPayloadWithoutState testConfig version params with
   | .error e => s!"E{e.code}"
-  | .ok (status, _) =>
+  | .ok ⟨status, _⟩ =>
     if status.latestValidHash.isSome then "a latest valid hash" else status.status.name
 
 /-- The JSON that the oracle wrote, from its hexadecimal text. -/
