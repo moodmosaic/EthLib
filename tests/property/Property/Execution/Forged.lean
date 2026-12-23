@@ -11,7 +11,9 @@ So a proof from a real trie never shows the verifier a node that is not canonica
 
 Here the nodes are generated one by one along the path of a key, and hashed from the leaves up.
 
-A model of twenty lines says what such a proof shows, and py-trie reads the same proof.
+A model says what such a proof shows, and py-trie reads the same proof.
+
+The model refuses a node on the path that the composition `c` of Appendix D never builds.
 
 The hex-prefix encoding has its own two properties, at every length of path and both flags.
 -/
@@ -217,36 +219,103 @@ inductive Verdict where
   | absent
   /-- The path reaches an item that is no node. -/
   | broken (name : String)
-  /-- The path ends at a leaf whose value is empty, which no trie of the Yellow Paper holds. -/
-  | emptyLeaf
+  /-- The path reaches a node that the composition `c` of Appendix D never builds. -/
+  | unbuilt (name : String)
   deriving Inhabited
+
+/-- The four nodes on a path that the composition `c` of Appendix D never builds. -/
+def unbuiltNames : List String := [
+  "a long child inside its parent", "a short child by hash", "a branch of fewer than two items",
+  "an extension onto a node that is no branch"]
+
+/-- Whether a node is a branch as the check of an extension reads it: a list of 17 items. -/
+def Forged.isBranch : Forged → Bool
+  | .branch _ _ => true
+  | .broken _ (.list items) => items.length = 17
+  | _ => false
+
+/-- Why a parent on the path may not hold a child, wherever the child lies, or none.
+
+A child inside its parent encodes in fewer than 32 bytes.
+
+A reference of bytes is empty or a hash of 32 bytes. -/
+def Forged.badReference (child : Forged) (hold : Hold) : Option Verdict :=
+  match child with
+  | .broken name (.bytes bytes) =>
+    if bytes.size = 0 ∨ bytes.size = 32 then none else some (.broken name)
+  | _ =>
+    if !child.isHashed hold ∧ 32 ≤ (enc child.item).size then
+      some (.unbuilt "a long child inside its parent")
+    else none
+
+/-- Whether a parent holds a child as a list inside its own encoding. -/
+def Forged.isInside (child : Forged) (hold : Hold) : Bool :=
+  match child with
+  | .broken _ (.bytes _) => false
+  | _ => !child.isHashed hold
 
 /-- The model: what a node says of the rest of a path, and the nodes below it held by hash.
 
-It reads the generated nodes, not their bytes. -/
+It reads the generated nodes, not their bytes.
+
+Each node that the path reaches must be one that the composition `c` of Appendix D builds:
+
+- A child inside its parent encodes in fewer than 32 bytes, also off the path.
+- A child held by hash encodes in 32 bytes or more.
+- A branch sets two or more of its 16 children and its value.
+- The child of an extension is a branch, also when the path leaves the extension.
+
+A leaf with an empty value sets no key, as a branch with an empty value sets none. -/
 partial def Forged.walk (node : Forged) (path : List Nibble) (proof : List ByteArray) :
     Verdict × List ByteArray :=
-  let enter (hold : Hold) (child : Forged) (rest : List Nibble) : Verdict × List ByteArray :=
-    child.walk rest (if child.isHashed hold then proof ++ [enc child.item] else proof)
+  let enter (hold : Hold) (child : Forged) (rest : List Nibble) (underExtension : Bool) :
+      Verdict × List ByteArray :=
+    if child.isHashed hold then
+      let encoded := enc child.item
+      if encoded.size < 32 then (.unbuilt "a short child by hash", proof ++ [encoded])
+      else if underExtension ∧ !child.isBranch then
+        (.unbuilt "an extension onto a node that is no branch", proof ++ [encoded])
+      else child.walk rest (proof ++ [encoded])
+    else child.walk rest proof
   match node with
-  | .leaf rest value =>
-    (if rest != path then .absent else if value.isEmpty then .emptyLeaf else .value value, proof)
+  | .leaf rest value => (if rest != path ∨ value.isEmpty then .absent else .value value, proof)
   | .extension segment hold child =>
     if segment.isEmpty then (.broken "an extension of no nibble", proof)
-    else if segment == path.take segment.length then enter hold child (path.drop segment.length)
-    else (.absent, proof)
+    else match child.badReference hold with
+    | some verdict => (verdict, proof)
+    | none =>
+      if child.isInside hold ∧ !child.isBranch then
+        (.unbuilt "an extension onto a node that is no branch", proof)
+      else if segment == path.take segment.length then
+        enter hold child (path.drop segment.length) true
+      else (.absent, proof)
   | .branch children value =>
-    match path with
-    | [] => (if value.isEmpty then .absent else .value value, proof)
-    | nibble :: rest =>
-      match children.find? (·.1 == nibble) with
-      | some (_, hold, child) => enter hold child rest
-      | none => (.absent, proof)
+    -- The child of each nibble: the first of the list at that nibble.
+    let slots := (List.finRange 16).filterMap fun (nibble : Nibble) =>
+      children.find? (·.1 == nibble)
+    match slots.findSome? fun (_, hold, child) => child.badReference hold with
+    | some verdict => (verdict, proof)
+    | none =>
+      if slots.length + (if value.isEmpty then 0 else 1) < 2 then
+        (.unbuilt "a branch of fewer than two items", proof)
+      else match path with
+      | [] => (if value.isEmpty then .absent else .value value, proof)
+      | nibble :: rest =>
+        match children.find? (·.1 == nibble) with
+        | some (_, hold, child) => enter hold child rest false
+        | none => (.absent, proof)
   | .broken name _ => (.broken name, proof)
 
 /-- How a parent holds a child: mostly as the Yellow Paper says. -/
 def genHold : Gen Hold :=
-  Gen.frequency [(4, pure .canonical), (3, pure .inside), (2, pure .byHash)]
+  Gen.frequency [(10, pure .canonical), (1, pure .inside), (1, pure .byHash)]
+
+/-- How a parent holds a child on the path: mostly as the Yellow Paper says, else the other way.
+
+A short child is rare on a path, so it is held the other way more often than a long one. -/
+def genHoldFor (child : Forged) : Gen Hold :=
+  if (enc child.item).size < 32 then Gen.frequency [(4, pure .canonical), (1, pure .byHash)]
+  else Gen.frequency [(10, pure .canonical), (1, pure .inside)]
 
 /-- An item that is no node, with its name. -/
 def genBroken : Gen Forged :=
@@ -275,38 +344,57 @@ def genBeside (path : List Nibble) : Gen (List Nibble) := do
   let nibble ← genNibble
   Gen.element [path.dropLast ++ [nibble], path.dropLast, path ++ [nibble]]
 
-/-- The end of a spine: a leaf of the path, a leaf beside it, a leaf with no value, or no node. -/
+/-- The end of a spine: a leaf of the path, a leaf beside it, a leaf with no value, or no node.
+
+Half the values are short, so that a leaf of a short path lies inside its parent. -/
 def genLeafFor (path : List Nibble) : Gen Forged :=
-  Gen.frequency [(5, Forged.leaf path <$> genValue),
-    (2, Forged.leaf <$> genBeside path <*> genValue),
+  let value := Gen.frequency [(1, genBytes (.constant 1 3)), (2, genValue)]
+  Gen.frequency [(5, Forged.leaf path <$> value),
+    (2, Forged.leaf <$> genBeside path <*> value),
     (1, pure (.leaf path .empty)), (1, genBroken)]
+
+/-- A leaf off the path: mostly short, so that its branch holds it inside as Appendix D says. -/
+def genOffPath : Gen (Nibble × Hold × Forged) :=
+  Gen.zip genNibble (Gen.zip genHold (Forged.leaf <$> Gen.list (.constant 0 2) genNibble <*>
+    Gen.frequency [(3, genBytes (.constant 1 4)), (1, genValue)]))
 
 /-- A trie along the rest of a path, of at most the depth: the nodes that the path meets.
 
-A branch also holds a few leaves off the path. -/
-def genForgedAt : Nat → List Nibble → Gen Forged
-  | 0, path => genLeafFor path
-  | depth + 1, path =>
+A branch also holds a few leaves off the path, and mostly two items or more.
+
+The node under an extension is mostly a branch.
+
+So about half the tries are ones that the composition `c` of Appendix D builds. -/
+def genForgedAt (depth : Nat) (path : List Nibble) (underExtension : Bool := false) : Gen Forged :=
+  match depth with
+  | 0 => genLeafFor path
+  | depth + 1 =>
     let extension : Gen Forged := do
       let length ← Gen.frequency [(3, Gen.nat (.constant 1 (min 3 path.length))),
         (1, pure path.length)]
       let segment ← Gen.frequency [(7, pure (path.take length)),
         (1, (path.take (length - 1) ++ [·]) <$> genNibble), (1, pure [])]
-      Forged.extension segment <$> genHold <*> genForgedAt depth (path.drop segment.length)
+      let child ← genForgedAt depth (path.drop segment.length) (underExtension := true)
+      pure (.extension segment (← genHoldFor child) child)
     let branch : Gen Forged := do
-      let others ← Gen.list (.constant 0 3)
-        (Gen.zip genNibble (Gen.zip genHold (Forged.leaf <$> Gen.list (.constant 0 2) genNibble <*>
-          genValue)))
+      let others ← Gen.frequency [(1, pure []), (8, Gen.list (.constant 1 3) genOffPath)]
       let value ← Gen.frequency [(if path.isEmpty then 2 else 3, pure .empty), (2, genValue)]
       match path with
       | [] => pure (.branch others value)
       | nibble :: rest =>
         let others := others.filter (·.1 != nibble)
-        let onPath ← Gen.frequency [(6, (fun hold child => [(nibble, hold, child)]) <$> genHold <*>
-          genForgedAt depth rest), (1, pure [])]
+        let onPath ← Gen.frequency [
+          (6, do
+            let child ← genForgedAt depth rest
+            pure [(nibble, ← genHoldFor child, child)]),
+          (1, pure [])]
         pure (.branch (onPath ++ others) value)
-    Gen.frequency [(2, genLeafFor path), (if path.isEmpty then 0 else 3, extension), (4, branch),
-      (1, genBroken)]
+    if underExtension then
+      Gen.frequency [(1, genLeafFor path), (if path.isEmpty then 0 else 1, extension),
+        (12, branch), (1, genBroken)]
+    else
+      Gen.frequency [(2, genLeafFor path), (if path.isEmpty then 0 else 3, extension),
+        (4, branch), (1, genBroken)]
 
 /-- The nibbles of bytes, the high one first, apart from EthLib's. -/
 def nibblesOf (bytes : ByteArray) : List Nibble :=
@@ -324,6 +412,7 @@ structure PathMet where
   oddLeaf : Bool := false
   evenLeaf : Bool := false
   emptyLeafPath : Bool := false
+  emptyLeafValue : Bool := false
   branchValue : Bool := false
   branchNoValue : Bool := false
   emptySlot : Bool := false
@@ -351,12 +440,13 @@ partial def metBy (node : Forged) (path : List Nibble) (within : Bool) (met : Pa
       nestedInside := met.nestedInside || (isNode && !hashed && within) }
     metBy child rest (isNode && !hashed) met
   match node with
-  | .leaf rest _ =>
+  | .leaf rest value =>
     if rest != path then met
     else { met with
       oddLeaf := rest.length % 2 = 1
       evenLeaf := rest.length % 2 = 0 && !rest.isEmpty
-      emptyLeafPath := rest.isEmpty }
+      emptyLeafPath := rest.isEmpty
+      emptyLeafValue := value.isEmpty }
   | .extension segment hold child =>
     if segment.isEmpty then met
     else if segment == path.take segment.length then
@@ -381,12 +471,14 @@ A parent holds a child by the rule of the Yellow Paper, or the other way.
 
 - A path that ends at a value: the verifier gives the value.
 - A path that leaves the trie: the verifier shows the absence.
+- A path that ends at a leaf with an empty value: the verifier shows the absence.
 - A path that reaches an item that is no node: the verifier refuses the proof.
+- A path that reaches a node that Appendix D never builds: the verifier refuses the proof.
 - A node after the last one of the path: the verifier refuses the proof.
 
 py-trie reads the same proof, and where it answers it gives the answer of the model.
 
-A leaf with an empty value is in no trie of the Yellow Paper, and only labelled. -/
+py-trie also reads the nodes that Appendix D never builds, which is only counted. -/
 def forgedProof (oracle : Oracle) : Property IO := propertyM do
   let secured ← forAll Gen.bool
   let key ← forAllWith hex (genBytes (.constant 0 4))
@@ -407,7 +499,11 @@ def forgedProof (oracle : Oracle) : Property IO := propertyM do
     coverMin 8 "model: a value" (!extra && verdict matches .value _)
     coverMin 11 "model: absent" (!extra && verdict matches .absent)
     coverMin 8 "model: an item that is no node" (!extra && verdict matches .broken _)
-    coverMin 1 "model: a leaf with no value" (!extra && verdict matches .emptyLeaf)
+    coverMin 8 "model: a node that Appendix D never builds" (!extra && verdict matches .unbuilt _)
+    for name in unbuiltNames do
+      coverMin 1 s!"never built: {name}" (!extra && match verdict with
+        | .unbuilt found => found == name
+        | _ => false)
     coverMin 3 "a node after the last one of the path" extra
     coverMin 5 "proof: 2 nodes" (below.length = 1)
     coverMin 2 "proof: 3 nodes or more" (2 ≤ below.length)
@@ -421,21 +517,23 @@ def forgedProof (oracle : Oracle) : Property IO := propertyM do
     coverMin 2 "path: a leaf of an odd length" shape.oddLeaf
     coverMin 5 "path: a leaf of an even length" shape.evenLeaf
     coverMin 1 "path: a leaf of no nibble" shape.emptyLeafPath
+    coverMin 1 "path: ends at a leaf with no value"
+      (shape.emptyLeafValue && verdict matches .absent)
     coverMin 1 "path: ends at the value of a branch" shape.branchValue
     coverMin 1 "path: ends at a branch with no value" shape.branchNoValue
     coverMin 3 "path: an empty slot of a branch" shape.emptySlot
     coverMin 2 "path: an extension that the key leaves" shape.leftExtension
     coverMin 8 "path: a child inside its parent" shape.inside
     coverMin 8 "path: a child by hash" shape.hashed
-    coverMin 4 "path: a long child inside its parent" shape.longInside
-    classify "path: a short child by hash" shape.shortHashed
+    coverMin 2 "path: a long child inside its parent" shape.longInside
+    coverMin 1 "path: a short child by hash" shape.shortHashed
     coverMin 1 "path: a child inside a child inside its parent" shape.nestedInside
     if extra then got === "error"
     else match verdict with
       | .value bytes => got === hex bytes
       | .absent => got === "absent"
       | .broken _ => got === "error"
-      | .emptyLeaf => label s!"a leaf with no value: EthLib answers {got}"
+      | .unbuilt _ => got === "error"
     -- The reference hashes no key, so it reads the hashed key of a secured trie as a key.
     let wireKey := if secured then ⟨(keccak256 asked).toArray⟩ else asked
     let reference ← oracle.ask (["trieverify", hexV rootHash, hex wireKey] ++ proof.map hex)
@@ -448,7 +546,8 @@ def forgedProof (oracle : Oracle) : Property IO := propertyM do
         coverMin 10 "py-trie answers, absent" (reference != "error")
         if reference ≠ "error" then reference === "absent"
       | .broken _ => classify "py-trie accepts an item that is no node" (reference != "error")
-      | .emptyLeaf => label s!"a leaf with no value: py-trie answers {reference}"
+      | .unbuilt _ =>
+        classify "py-trie accepts a node that Appendix D never builds" (reference != "error")
 
 /-- The names of the items that are no node. -/
 def brokenNames : List String := [
@@ -462,6 +561,8 @@ def brokenNames : List String := [
 
 The item is the root, the child of an extension, or the child of a branch on the path.
 
+The branch holds a second child, a leaf, so that it is a branch that Appendix D builds.
+
 Each of the sixteen items comes as often as another. -/
 def brokenNode : Property IO := propertyM do
   let broken ← forAllWith Forged.text genBroken
@@ -472,7 +573,9 @@ def brokenNode : Property IO := propertyM do
     let path := pathOf false key
     let node : Forged := match place, path with
       | 1, first :: _ => .extension [first] hold broken
-      | 2, first :: _ => .branch [(first, hold, broken)] .empty
+      | 2, first :: _ =>
+        let other : Nibble := ⟨(first.val + 1) % 16, by omega⟩
+        .branch [(first, hold, broken), (other, .canonical, .leaf [] ⟨#[7]⟩)] .empty
       | _, _ => broken
     let name := match broken with
       | .broken name _ => name
