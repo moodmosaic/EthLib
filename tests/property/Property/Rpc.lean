@@ -5,6 +5,7 @@ import Property.Rpc.Wire
 import Property.Rpc.Era
 import Property.Rpc.Snap
 import Property.Rpc.Node
+import Property.Rpc.Filters
 import Property.Rpc.Status
 
 /-!
@@ -47,6 +48,8 @@ def main (args : List String) : IO UInt32 := do
     ("state machine: the walk of snap over account ranges",
       ((walkMachine oracle).property (.linear 1 12)).withTests cases),
     ("scenario: a node under commands answers as the model", nodeScenario oracle (cases / 2)),
+    ("scenario: filters and subscriptions report the changes of a chain",
+      filterScenario oracle (cases / 2)),
     ("era1: a file reads back, and a fault is refused", (era1File oracle).withTests cases),
     ("era1: the limit of 8192 blocks", (era1Limit oracle).withTests 6),
     ("errors: an error shows its constructor and its named values", errorFormat.withTests cases)])

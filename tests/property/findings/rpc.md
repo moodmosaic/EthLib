@@ -1,7 +1,7 @@
 # The RPC, the wire messages and the history files of the execution layer: what the property tests found
 
 The driver is `Property/Rpc.lean`, with its modules under `Property/Rpc/`.
-The oracle is `oracle/rpc.py`, which loads `oracle/rpc_fees.py`, `rpc_logs.py`, `rpc_call.py`, `rpc_state.py`, `rpc_wire.py` and `rpc_era.py`; `rpc_txs.py` signs.
+The oracle is `oracle/rpc.py`, which loads `oracle/rpc_fees.py`, `rpc_logs.py`, `rpc_filters.py`, `rpc_call.py`, `rpc_state.py`, `rpc_wire.py` and `rpc_era.py`; `rpc_txs.py` signs.
 `oracle/requirements-rpc.txt` lists what they need, which the earlier drivers installed already.
 
     cd tests/property
@@ -13,7 +13,7 @@ The oracle is `oracle/rpc.py`, which loads `oracle/rpc_fees.py`, `rpc_logs.py`, 
 The scope is `EthLib/Execution/Rpc/`, `Network/`, `History/` and `ErrorFormat.lean`, which no earlier round tested.
 On upstream master of 2026-12-11 a run of 1,000 cases takes 51 seconds and the default of 100 cases takes 9.
 A run below 1,000 cases counts each class and asks no minimum (`Support/Coverage.lean`): at 100 cases a minimum fell short by the draw in about one run of forty, by the shares of two runs.
-Of its properties 19 pass, and the two of the group `rpc: findings` fail by design, for findings 1 and 3.
+Of its properties 20 pass, and the two of the group `rpc: findings` fail by design, for findings 1 and 3.
 The property of finding 2 passes since pull request #3522, and stands in the passing group.
 
 No property found a place where EthLib computes another value than its source.
@@ -35,6 +35,8 @@ EELS is the release `ethereum-execution` 2.20.0: PyPI has no release at the revi
   Headers, blocks and receipts are encoded with the `rlp` package, the Bloom filter is `eth-bloom`'s, and coincurve signs.
   Its command `rpc` refuses a filter of more than four topic positions, as EthLib chooses.
   Its command `schemalogs` reads the filter as the schema has it, with no bound (finding 3).
+- `rpc_filters.py`: the changes between two views of a chain, from `src/eth/filter.yaml` and `src/eth/subscribe.yaml` at the commit `074c220` that `Rpc/FilterChanges.lean` cites.
+  The two texts say little, and the section on filters below lists what the model takes from EthLib's own text.
 - `rpc_call.py`: EELS (`ethereum-execution` 2.20.0) at 20 forks.
   `process_transaction` of the fork runs with the checks of a signed transaction replaced by the sender and the price of the request.
   The rules of a request are those of `execute.yaml`: `type` is ignored, a field whose EIP is not active at the block is rejected, and so are empty blob hashes and a blob fee cap without blob hashes.
@@ -77,6 +79,7 @@ Each row is 1,000 cases unless it says otherwise.
 | snap: an AccountRange with a nested account body is read | `SnapMessage.decode`, `RangeEntry.ofItem` | one account, its body as a byte string and as a nested list | go-ethereum, Besu and reth, as read | failed until #3522 (finding 2); pass |
 | state machine: the walk of snap over account ranges (`StateMachine`, 1 to 12 steps) | `verifyAccountRange`, `RangeAnswer` | tries of 1 to 14 accounts with shared prefixes, ranges of 1 to 5 accounts from where the walk is, 5 kinds of changed range | py-trie through `rpc_wire.py`, and a model of the walk | pass |
 | scenario: a node under commands (`Command`, madhouse, 1 to 30 commands, 500 sequences) | what the three getter properties and the fee history name | a chain that the commands grow; the commands SEAL, MARK, LOGS, GET and FEES, each made for the chain so far | `rpc_logs.py`, `rpc_fees.py` | pass |
+| scenario: filters and subscriptions report the changes of a chain (`Command`, madhouse, 1 to 50 commands, 500 sequences) | `FilterTable.dispatch`, `install`, `poll`, `logs`, `uninstall`, `InstalledFilter.report`, `Filter.changes`, `reads`, `pollBound`, `ChainView.leftBlocks`, `enteredBlocks`, `SubscriptionTable.dispatch`, `notifications`, `subscriptionKind`, `SubscriptionKind.notifications` | a chain that the commands grow, move to another branch up to three blocks deep, bring back to a branch that left, and prune; log filters by address, topics, a range of numbers or tags, or a block hash; filters of blocks and of pending transactions; subscriptions to heads, logs and receipts; the commands EXTEND, REORG, RETURN, PRUNE, ARRIVE, INSTALL, POLL, LOGS, UNINSTALL, SUBSCRIBE, UNSUBSCRIBE and NOTIFY | `rpc_filters.py`, `rpc_logs.py` | pass |
 | era1: a file reads back, and a fault is refused | `decodeEra1`, `takeBlocks`, `splitLastTwo`, `readBlock`, `readBlocks`, `accumulatorRoot`, `bytes32Of` | the first number 0, 1, 8192, 2^40; 0 to 6 blocks; difficulties and totals to 2^255; 12 faults of the bytes, 3 of the chain, and other records | `rpc_era.py` | pass |
 | era1: the limit of 8192 blocks (6) | `MAX_ERA1_BLOCKS`, `accumulatorRoot` | 8192 and 8193 blocks | `rpc_era.py` | pass |
 | errors: an error shows its constructor and its named values | `namedArg`, `constructorFormat`, the `ErrorArg` instances, `Era1Error.reprPrec` | bytes, a hash, a word, an option, both precedences | the text itself | pass |
@@ -102,7 +105,69 @@ Each row is 1,000 cases unless it says otherwise.
 | slim account | has a value 55%, has none 45%; a byte string that holds the slim form 12% |
 | snap walk | a range accepted 91%, of three accounts or more 41%, with no account 48%, the last of a trie 77%, a second range 62%, the whole trie walked 56%; a changed range refused 38% |
 | node scenario | a block added 71%, a third 30%; marked 54%; a filter answered 61%, selects a log 43%, of an added block 30%; a getter finds 66%, after an added block 40%; a fee history 46%, over an added block 28% |
+| filter scenario | the chain changes its branch 59%, to an ancestor 20%, to a longer branch 39%; a branch comes back 15%; pruned 33%; a poll reports a removed log 20%, removed then new 16%, the log of one transaction as both 7%, a new log 28%; a block filter reports a block 32%, after a reorg 25%; arrivals 4%; a poll of no filter 20%; all the logs given 24%, refused for the range 3%; an install refused 10%; a notification 45%, with a removed log 27%, a header after a reorg 32%, receipts 4%, of two subscriptions or more 34% |
 | era1 | reads 60%, refused 40%; three blocks or more 30%; no block 12%; other records 10%; from the genesis block 25%; a total of 2^64 or more 38%; each of the 15 faults 1.6% to 4.5% |
+
+## Filters and subscriptions over a reorg
+
+Upstream added the filters that a node keeps between calls in #6519, and `eth_subscribe` between two chain views in #6567.
+The scenario "filters and subscriptions report the changes of a chain" runs both under commands, against `oracle/rpc_filters.py`.
+
+The state is the chain as plain fields, the model of each filter (its kind, its filter, and the chain at its last poll), and the two tables of EthLib.
+Each sequence starts with a filter of every log, a filter of new blocks, and subscriptions to new heads and to every log, so that its first polls have something to report.
+The commands that move the chain:
+
+- EXTEND adds a block after the head.
+- REORG replaces the last one to three blocks with zero to three blocks of another branch.
+  A block of the new branch is new, or, where a block left at its height, one time in two that block with another parent, so that its transactions and logs come back under another block hash.
+  No block means that the head moves back to an ancestor.
+- RETURN brings back a branch that left, in the place of the blocks from its first number on.
+- PRUNE drops the lowest blocks.
+- ARRIVE adds a transaction hash to the arrivals of the pool.
+
+The blocks that leave stay with the node as blocks off the chain.
+The commands that ask go through `FilterTable.dispatch` and `SubscriptionTable.dispatch` as JSON: INSTALL, POLL (`eth_getFilterChanges`), LOGS (`eth_getFilterLogs`), UNINSTALL, SUBSCRIBE, UNSUBSCRIBE, and NOTIFY, which is `SubscriptionTable.notifications` from the view at the last NOTIFY to the view now.
+A filter of an INSTALL or of a subscription to logs takes any log, or logs by address and topics, over a range of numbers around the head and past it, a range with a tag, or one block by its hash, of the last three or of a branch that left.
+One install in fourteen is a filter that no install takes.
+An identifier is mostly an installed one, and sometimes one that names no filter.
+
+Each answer is compared whole with the model's: the identifier of an install, the list of a poll with every field of each log, its `removed` flag and its order, the logs of `eth_getFilterLogs` and its errors, and the notification objects in order.
+
+The two texts fix little: a poll returns the logs, the block hashes or the transaction hashes "since last poll", and "removed logs (due to chain reorgs) are pushed with `removed: true`".
+So the model takes these readings from `Rpc/FilterChanges.lean` and `Rpc/Subscribe.lean`, which write each one down as a choice:
+
+- A block left the chain when the later view still holds its height and has no canonical block of its hash; a block that entered is the same with the views swapped.
+  A block that entered and left between two polls is in neither list.
+- A poll reports the removed logs first, then the new ones, each group in the order of the chain.
+- A number as a bound, and `earliest`, fix a side of the range of a polled filter; `latest`, `safe`, `finalized` and an omitted bound move with the chain.
+  A bound past the head is refused by `eth_getFilterLogs` only.
+- An install reads the filter and no range, and its identifiers count from 0; an install that is refused takes none.
+- An identifier that names no filter gets an error, of any code for the model.
+- The oldest subscription notifies first; `transactionReceipts` pushes one array for each block that enters and has a receipt to push, and an empty list of hashes keeps every receipt.
+
+The model is small and shares those readings, so it checks that EthLib does what its text says under sequences, not that the readings are the best ones.
+At 3,000 sequences the scenario passes, in 66 seconds.
+
+### The scenario was checked with faults
+
+Each fault was seeded in EthLib in place, the driver was built and run at 300 cases, 150 sequences, with `HEDGEHOG_ONLY="filters and subscriptions"`, and the file was restored.
+Every run failed, and the commands below are what each one shrank to.
+
+| Fault | Failed after | The shrunk sequence |
+| --- | --- | --- |
+| `leftBlocks` counts a block below the lowest block of the later view | 26 sequences | PRUNE 1, POLL of the filter of every log |
+| `Filter.changes` reports the new logs before the removed ones | 17 | REORG one block deep to one block with a transaction, NOTIFY |
+| `Filter.changes` reports a removed log with `removed: false` | 14 | REORG one block deep to no block, POLL |
+| `FilterTable.poll` does not record the view | 21 | EXTEND, POLL of the block filter, POLL of it again |
+| `FilterTable.uninstall` removes nothing | 65 | UNINSTALL the block filter, POLL of it |
+| a block filter reports the blocks that left | 30 | EXTEND, POLL of the block filter |
+| `Filter.reads` takes any block for a filter by hash | 19 | EXTEND, INSTALL a filter by the hash of that block, EXTEND with a transaction, POLL |
+| `pollBound` fixes `latest` at the head | 48 | REORG to three blocks, INSTALL `{"fromBlock": "latest"}`, REORG one block deep to two blocks, POLL |
+| `SubscriptionTable.notifications` notifies the newest subscription first | 16 | REORG one block deep to one block, NOTIFY |
+| `transactionReceipts` pushes an empty array for a block without receipts | 63 | EXTEND with no transaction, SUBSCRIBE to `transactionReceipts`, NOTIFY |
+
+The faults by hash and by tag passed 150 sequences at first.
+Filters by hash then got the last three blocks and the branches that left, tags got a larger share, and INSTALL a second place among the commands.
 
 ## Findings
 
@@ -268,6 +333,7 @@ The table above has the new names of the definitions; these are the changes of a
 - `Rpc/Trace.lean` and `Rpc/TraceView.lean` (the struct logs of `debug_trace*`): nothing.
 - `Rpc/AccessList.lean` and `createAccessList`, `Rpc/Submit.lean` (`eth_sendRawTransaction`), `Rpc/Config.lean` (`eth_config`), `eth_baseFee` as a method, the block access list getters.
 - `Rpc/Request.lean` and `serve`: the envelope of a request, its identifier, batches and notifications.
+- Filters and subscriptions: `FilterTable.serve` and `SubscriptionTable.serve`, so a batch that installs and polls; the `newPendingTransactions` subscription and the pool arrivals of `notifications`, which the scenario passes empty; a view whose configuration changes between two polls.
 - The readers `headerOfJson`, `transactionOfJson`, `accountProofOfJson`, `authorization`.
 - `eth_call`: a request of type 4 with authorizations, the fields `blobs`, `commitments` and `proofs`, a block by hash or tag, a pending block, a block off the chain, other `CallChoices` than the default, Glamsterdam (no reference), init code above the size limit.
 - `eth_estimateGas`: the search was mirrored in the model with the same midpoint, so a search that is consistent and wrong in both would pass; the limit and the one below it are checked on their own.

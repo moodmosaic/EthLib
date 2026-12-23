@@ -378,7 +378,9 @@ CACHE = {}
 def chain_of(words):
     key = "\t".join(words)
     if key not in CACHE:
-        CACHE.clear()
+        # A scenario of filters asks about two views by turns, so a few chains are kept.
+        if len(CACHE) >= 6:
+            CACHE.clear()
         CACHE[key] = Chain(*words)
     return CACHE[key]
 
@@ -484,47 +486,38 @@ def address_filter(value):
     return [bytes.fromhex(entry[2:]) for entry in entries]
 
 
-def get_logs(made, filt, bounded=True):
-    """The logs of a filter, by the text of eth_getLogs and the schema `Filter`."""
+def read_filter(filt, bounded=True):
+    """The parts of the object `Filter`: addresses, topics, a block hash and the two bounds.
+
+    A bound is a tag, a number, or none when the filter omits it.
+    """
     if not isinstance(filt, dict):
         raise invalid()
     addresses = address_filter(filt.get("address"))
     topics = topic_filter(filt.get("topics"), bounded)
-    head = made.blocks[-1].number
 
     def bound(name):
         value = filt.get(name)
         if value is None:
-            return None, head
+            return None
         if isinstance(value, str) and value in TAGS:
             if value == "pending":
                 raise invalid()
-            return value, None
-        return None, uint_of(value)
+            return value
+        return uint_of(value)
 
-    from_tag, first = bound("fromBlock")
-    to_tag, last = bound("toBlock")
+    first = bound("fromBlock")
+    last = bound("toBlock")
+    digest = None
     if filt.get("blockHash") is not None:
-        if filt.get("fromBlock") is not None or filt.get("toBlock") is not None:
+        if first is not None or last is not None:
             raise invalid()
-        block = made.by_hash(hash_of(filt["blockHash"]))
-        if block is None:
-            # No text gives the code of an unknown block.
-            raise RefusedError("*")
-        blocks = [block]
-    else:
-        # A number above the head is refused, and so is a tag that names no block.
-        beyond = (first is not None and first > head) or (last is not None and last > head)
-        for tag in [from_tag, to_tag]:
-            if tag is not None and made.by_tag(tag) is None:
-                raise RefusedError("-32602" if beyond else "*")
-        first = made.by_tag(from_tag).number if from_tag else first
-        last = made.by_tag(to_tag).number if to_tag else last
-        if first > head or last > head or first > last:
-            raise invalid()
-        if first < made.blocks[0].number:
-            raise RefusedError("4444")
-        blocks = [b for b in made.blocks if first <= b.number <= last]
+        digest = hash_of(filt["blockHash"])
+    return addresses, topics, digest, first, last
+
+
+def matching(blocks, addresses, topics):
+    """The logs of some blocks that a filter takes, in the order of the blocks, then of the logs."""
     out = []
     for block in blocks:
         for index in range(len(block.txs)):
@@ -540,6 +533,37 @@ def get_logs(made, filt, bounded=True):
                 ):
                     out.append(log)
     return out
+
+
+def get_logs(made, filt, bounded=True):
+    """The logs of a filter, by the text of eth_getLogs and the schema `Filter`."""
+    addresses, topics, digest, first, last = read_filter(filt, bounded)
+    head = made.blocks[-1].number
+    if digest is not None:
+        block = made.by_hash(digest)
+        if block is None:
+            # No text gives the code of an unknown block.
+            raise RefusedError("*")
+        blocks = [block]
+    else:
+        # A bound is a tag or a number, and an omitted one is the head.
+        from_tag, first = (first, None) if isinstance(first, str) else (None, first)
+        to_tag, last = (last, None) if isinstance(last, str) else (None, last)
+        first = head if first is None and from_tag is None else first
+        last = head if last is None and to_tag is None else last
+        # A number above the head is refused, and so is a tag that names no block.
+        beyond = (first is not None and first > head) or (last is not None and last > head)
+        for tag in [from_tag, to_tag]:
+            if tag is not None and made.by_tag(tag) is None:
+                raise RefusedError("-32602" if beyond else "*")
+        first = made.by_tag(from_tag).number if from_tag else first
+        last = made.by_tag(to_tag).number if to_tag else last
+        if first > head or last > head or first > last:
+            raise invalid()
+        if first < made.blocks[0].number:
+            raise RefusedError("4444")
+        blocks = [b for b in made.blocks if first <= b.number <= last]
+    return matching(blocks, addresses, topics)
 
 
 def receipts(made, block):
