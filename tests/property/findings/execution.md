@@ -674,28 +674,31 @@ The honest ranges and the lies of the first property, each with its share over 3
 
 | Case | Share |
 | --- | --- |
-| true, the whole trie, with nodes or with none | 8.8%, 5.2% |
-| true, no entry in a trie with keys | 13.1% |
-| true, one entry of several | 14.7% |
-| true, a part that ends at the last key of the trie | 11.8% |
-| the start is a key; between two keys; below every key; above every key | 30.2%; 21.2%; 22.9%; 16.4% |
-| an entry left out; a value changed; an entry added; two swapped; one twice; an empty value | 5.0% to 6.4% each |
-| the start moved back past a key of the trie | 3.8% |
-| the start moved past the first entry | 4.7% |
-| the nodes of a trie of another root | 5.0% |
+| true, the whole trie, with nodes or with none | 7.6%, 5.2% |
+| true, no entry in a trie with keys | 13.2% |
+| true, one entry of several | 14.3% |
+| true, a part that ends at the last key of the trie | 12.2% |
+| the start is a key; between two keys; below every key; above every key | 30.1%; 22.2%; 21.4%; 17.0% |
+| an entry left out; a value changed; an entry added; two swapped; one twice; an empty value | 5.7% to 6.7% each |
+| the start moved back past a key of the trie | 3.5% |
+| the start moved past the first entry | 4.6% |
+| the nodes of a trie of another root | 4.8% |
+
+One value in five has 26 to 29 bytes, so that a leaf of a short path has 31 or 32 bytes, the two sizes at the edge of the rule of Appendix D.
+12.2% of the tries hold a leaf of 31 bytes, and 12.2% one of 32.
 
 The four reshapings of the second property keep every key and value, under another root:
 
 | Reshaping | Read on an end | Read between the ends | EthLib refuses with |
 | --- | --- | --- | --- |
-| a leaf under an extension | 7.8% | 3.6% | `extensionChild`, `mismatch` |
-| a leaf under a branch of one child | 8.6% | 3.3% | `sparseBranch`, `mismatch` |
-| an extension cut in two | 9.3% | 0.6% | `extensionChild`, `mismatch` |
-| a child held the other way from its size | 14.6% | 1.3% | `inlineNode`, `hashedNode`, `mismatch` |
+| a leaf under an extension | 7.9% | 3.9% | `extensionChild`, `mismatch` |
+| a leaf under a branch of one child | 7.6% | 2.5% | `sparseBranch`, `mismatch` |
+| an extension cut in two | 10.0% | 0.8% | `extensionChild`, `mismatch` |
+| a child held the other way from its size | 13.6% | 1.4% | `inlineNode`, `hashedNode`, `mismatch` |
 
-The reshaped node lay before the start in 7.2% of the cases and after the last key in 4.0%, and the trie was in shape in 31.3%.
+The reshaped node lay before the start in 8.4% of the cases and after the last key in 4.7%, and the trie was in shape in 30.4%.
 
-Each fault below was seeded in `EthLib/Execution/Trie/Range.lean`, and the two properties run at 2,000 cases.
+Each fault below was seeded in `EthLib/Execution/Trie/Range.lean`, and the two properties run at 2,000 cases, the last two faults at 3,000.
 
 | Fault | Fails | After |
 | --- | --- | --- |
@@ -706,6 +709,8 @@ Each fault below was seeded in `EthLib/Execution/Trie/Range.lean`, and the two p
 | a subtree between the ends is not compared with what the entries build | a range of a trie; out of shape | 4; 7 |
 | with no node, any entries pass as the whole trie | a range of a trie | 71 |
 | an entry below the start is not refused | a range of a trie | 209 |
+| a node of 32 bytes on an end is refused by its hash | a range of a trie; out of shape | 115; 47 |
+| a node of 31 bytes on an end is taken by its hash | out of shape | 2,127 |
 
 Two more changes of the file change no answer, so no property can fail on them:
 
@@ -719,9 +724,9 @@ Two more changes of the file change no answer, so no property can fail on them:
 Notes, none a finding:
 
 - The check reads the nodes on the two paths and compares what lies between them, and a subtree outside the range is a reference that it never opens.
-  A node out of shape there changes no answer: the range was accepted as true in each of those 11.2% of the cases.
+  A node out of shape there changes no answer: the range was accepted as true in each of those 13.1% of the cases.
   An extension on an end whose run leaves the range is one of them, whatever it holds by hash.
-- A false claim that leaves out the entries under an extension is refused as `extensionChild` where `mismatch` would say more, in 0.5% of the cases; #7186 lists it as an open question.
+- A false claim that leaves out the entries under an extension is refused as `extensionChild` where `mismatch` would say more, in 0.4% of the cases; #7186 lists it as an open question.
 
 ### The account range that a node serves
 

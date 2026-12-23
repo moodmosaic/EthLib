@@ -62,9 +62,12 @@ def genRangeKey : RangeStyle → Gen RangeKey
       Gen.frequency [(3, Gen.element [0x00, 0x01, 0x02, 0x10, 0x11, 0x12, 0xf0, 0xff]),
         (1, genByte)]
 
-/-- A value: short, so that its leaf may lie inside its parent, or longer than a hash. -/
+/-- A value: short, so that its leaf may lie inside its parent, or longer than a hash.
+
+One value in five has 26 to 29 bytes, which gives a leaf of a short path 31 or 32 bytes. -/
 def genRangeValue : Gen ByteArray :=
-  Gen.frequency [(1, genBytes (.constant 1 2)), (1, genBytes (.constant 30 34))]
+  Gen.frequency [(2, genBytes (.constant 1 2)), (2, genBytes (.constant 30 34)),
+    (1, genBytes (.constant 26 29))]
 
 /-- The entries of a trie: distinct keys in increasing order, each with a value. -/
 def sortedEntries (entries : List (RangeKey × ByteArray)) : List (RangeKey × ByteArray) :=
