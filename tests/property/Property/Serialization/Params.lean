@@ -253,7 +253,7 @@ def allForks : List Fork :=
   [.frontier, .homestead, .daoFork, .tangerineWhistle, .spuriousDragon, .byzantium,
     .constantinople, .petersburg, .istanbul, .muirGlacier, .phase0, .berlin, .london, .altair,
     .arrowGlacier, .grayGlacier, .bellatrix, .paris, .shapella, .dencun, .pectra, .fusaka, .bpo1,
-    .bpo2, .bpo3, .bpo4, .bpo5, .glamsterdam, .hegota]
+    .bpo2, .bpo3, .bpo4, .bpo5, .glamsterdam]
 
 /-- A fork, and its place in the order. -/
 def genFork : Gen (Fork × Nat) := Gen.element allForks.zipIdx
