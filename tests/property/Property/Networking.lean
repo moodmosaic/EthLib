@@ -4,6 +4,7 @@ import Property.Networking.Codecs
 import Property.Networking.Gossip
 import Property.Networking.Identity
 import Property.Networking.Records
+import Property.Networking.Responses
 import Property.Networking.Router
 import Property.Networking.Snappy
 import Property.Networking.Streams
@@ -35,6 +36,7 @@ def main (args : List String) : IO UInt32 := do
     NetworkingProperty.Records.passing oracle cases ++
     NetworkingProperty.Wire.passing oracle cases ++
     NetworkingProperty.Gossip.passing oracle cases ++
+    NetworkingProperty.Responses.passing oracle cases ++
     NetworkingProperty.Identity.passing oracle cases ++
     NetworkingProperty.Streams.passing cases ++
     NetworkingProperty.Router.passing cases) selection
@@ -42,6 +44,7 @@ def main (args : List String) : IO UInt32 := do
   --
   -- Its report is the evidence.
   let findings ← checkGroup "networking: findings"
-    (NetworkingProperty.Snappy.findings oracle cases ++ NetworkingProperty.Gossip.findings oracle)
+    (NetworkingProperty.Snappy.findings oracle cases ++ NetworkingProperty.Gossip.findings oracle ++
+      NetworkingProperty.Responses.findings oracle)
     selection (mustFail := true)
   pure (if ok && findings then 0 else 1)
