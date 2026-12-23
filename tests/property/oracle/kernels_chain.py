@@ -33,13 +33,15 @@ FORKS = [
     "bpo4",
     "bpo5",
     "glamsterdam",
-    "hegota",
 ]
 
 DEPOSIT_CONTRACT = "00000000219ab540356cbb839cbe05303d7705fa"
 
 # Mainnet: EIP-6953 for the blocks and for Shapella, EIP-3675 and EIP-7643 for Paris.
-# EIP-7569, EIP-7600, EIP-7607, EIP-8134 and EIP-8135 for the times.
+# EIP-7569, EIP-7600, EIP-7607, EIP-8134 and EIP-8135 for the times to BPO2.
+# The genesis file of eth-clients/mainnet schedules Glamsterdam: its `amsterdamTime` is 1800974423.
+# The file is at the commit that `tests/sources.toml` pins for eth-clients/mainnet.
+# The Activation table of EIP-7773 has no time for mainnet, so the file alone gives that time.
 MAINNET = [
     ("frontier", "block", 0),
     ("homestead", "block", 1_150_000),
@@ -62,6 +64,7 @@ MAINNET = [
     ("fusaka", "time", 1_764_798_551),
     ("bpo1", "time", 1_765_290_071),
     ("bpo2", "time", 1_767_747_671),
+    ("glamsterdam", "time", 1_800_974_423),
 ]
 
 # Hoodi: the genesis file of eth-clients/hoodi, and EIP-7600 and EIP-7607 for the times to BPO2.

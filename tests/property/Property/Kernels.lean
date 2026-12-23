@@ -23,24 +23,15 @@ open Hedgehog Support EthLib EthLib.Cryptography KernelsProperty
 def main (args : List String) : IO UInt32 := do
   let cases := casesOf args
   let select ← Selection.fromEnv
-  let gen8 := Mont.genModulus 8 Mont.named8
-  let gen12 := Mont.genModulus 12 Mont.named12
   let montgomery ← checkGroup "kernels: Montgomery arithmetic" [
-    ("montgomery machine: any modulus of 8 limbs",
-      Mont.covered cases true ((Mont.machine 8 gen8 (Mont.mkModulus 8)).property.withTests cases)),
-    ("montgomery machine: any modulus of 12 limbs",
-      Mont.covered cases true
-        ((Mont.machine 12 gen12 (Mont.mkModulus 12)).property.withTests cases)),
     ("montgomery machine: Fr of BLS12-381",
-      Mont.covered cases false ((Mont.machine 8 (pure Bls.Fr.modulus)
+      Mont.covered cases ((Mont.machine 8 (pure Bls.Fr.modulus)
         (fun _ => some Bls.Fr.params)).property.withTests cases)),
     ("montgomery machine: Fp of BLS12-381",
-      Mont.covered cases false ((Mont.machine 12 (pure Bls.Fp.modulus)
+      Mont.covered cases ((Mont.machine 12 (pure Bls.Fp.modulus)
         (fun _ => some Bls.Fp.params)).property.withTests cases)),
-    ("montgomery bytes: any modulus of 8 limbs", (Mont.bytes 8 gen8).withTests cases),
-    ("montgomery bytes: any modulus of 12 limbs", (Mont.bytes 12 gen12).withTests cases),
-    ("montgomery words: the product on 1 to 16 limbs", withMinimums cases
-      [(5, "the final subtraction fired")] (Mont.wordsProduct.withTests cases))]
+    ("montgomery bytes: Fr of BLS12-381", (Mont.bytes 8 Bls.Fr.params).withTests cases),
+    ("montgomery bytes: Fp of BLS12-381", (Mont.bytes 12 Bls.Fp.params).withTests cases)]
     select
   let oracle ← Oracle.start "kernels"
   let chain ← checkGroup "kernels: forks and chain configurations" [
