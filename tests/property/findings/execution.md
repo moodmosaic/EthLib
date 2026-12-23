@@ -723,6 +723,53 @@ Notes, none a finding:
   An extension on an end whose run leaves the range is one of them, whatever it holds by hash.
 - A false claim that leaves out the entries under an extension is refused as `extensionChild` where `mismatch` would say more, in 0.5% of the cases; #7186 lists it as an open question.
 
+### The account range that a node serves
+
+`servesAccountRange` (#7182) judges an AccountRange answer for its request.
+The model is written from the sections GetAccountRange (0x00) and AccountRange (0x01) of snap.md at devp2p `9a2eb4d5`, on the numbers of the hashes:
+
+- Without the state of the root, the empty reply: no account and no proof.
+- The accounts are consecutive accounts of the trie, from the starting hash on.
+- One account at least, when any lies from the starting hash on.
+- The limit hash is the hash after which the node stops, so one account past it at most.
+- The limit in bytes is soft: the node of the model stops after the account that reaches it, as go-ethereum does, and any shorter answer of one account or more passes.
+
+| Property | EthLib definitions | What it compares | Result at 1,000 cases |
+| --- | --- | --- | --- |
+| an account range passes exactly when it follows snap.md | `servesAccountRange`, `accountRangeWanted`, `verifyAccountRange`, `fullAccount`, `slimAccount` | a state of up to 12 accounts, a request, the answer of an honest node and nine changes of it; the verdict of the model is the verdict of EthLib; an answer that passes, with the proof that snap.md asks for from py-trie, passes the range check of the requester, which says whether an account follows | pass |
+
+The shares over 3,000 cases: the answer passes 65.6%; refused as not consecutive 16.4%, for no account 6.1%, for two accounts past the limit hash 2.4%, for an answer without the state 9.5%.
+Among the answers that pass: no account between the two hashes and the first one past the limit 12.2%; an account past the limit after others 3.9%; stopped at the soft limit 4.9%; the whole state with no proof 8.5%; no account from the start on 11.7%; the empty reply without the state 4.2%.
+The starting hash was past the limit hash in 9.8% of the cases, and each of the two was the hash of an account in 18.4%.
+
+Each fault below was seeded in `EthLib/Execution/Network/Snap.lean`, and the property run at 1,000 cases.
+
+| Fault | After |
+| --- | --- |
+| the account at the starting hash is left out | 3 tests |
+| the account at the limit hash counts as past it | 7 |
+| two accounts past the limit hash pass | 48 |
+| no account past the limit hash passes | 3 |
+| the account past the limit hash is the first of the state, not the first from the start | 12 |
+| any of the wanted accounts pass, with gaps | 22 |
+| no account passes where one is wanted | 1 |
+| without the state, a proof passes | 32 |
+| without the state, accounts pass | 113 |
+
+Where snap.md is silent, the model takes the reading that EthLib documents, so these are choices and not findings:
+
+- An account past the limit hash after others passes; the text asks for it only when none lies between the two hashes, and go-ethereum sends it.
+- With the starting hash past the limit hash, the account wanted is the first one from the starting hash on.
+- The rule reads no proof where the node has the state, and leaves it to the requester.
+- For the whole of an empty state, snap.md asks for no account and no proof, which the requester reads as the reply of a node without the state.
+
+### Not covered after round 4
+
+- `verifyRange` on a branch with a value (`branchValue`), on an item that is no node, and with another hash than Keccak-256.
+- A trie with two nodes out of shape or more, and a node out of shape under a false claim.
+- `servesStorageRanges` and `verifyStorageRanges`, the other rules of a snap server, and the bytes of the snap messages.
+- `verifyAccountRange` on an answer that the rule refuses, and on a body that is not in slim form.
+
 ## The second rebase of 2026-12-23
 
 The branch was rebased onto upstream master `dd3c28931`.
