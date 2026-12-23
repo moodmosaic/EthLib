@@ -126,7 +126,7 @@ def sendBoth {fork : Fork} (ctx : ChainContext fork) (tx : TxSpec) (s : ChainSta
   sameResult got (words.drop 1)
   -- The nonce of the sender as the state has it now, for the commands that follow.
   let sender := ctx.setup.key tx.key
-  let nonce := ((body.block.applyChanges.accounts[sender]?).map (·.nonce)).getD 0
+  let nonce := ((body.block.applyChanges.accounts[sender]?).map (·.nonce.toNat)).getD 0
   pure (got, { s with nonces := s.nonces.set tx.key nonce, live := some { live with body } })
 
 /-! ## The commands -/
@@ -254,7 +254,7 @@ instance {fork : Fork} : Command (Seal fork) (ChainState fork) (ChainContext for
     let next ← orFail (do openBlock chain (← headerOf fork words[3]!))
     -- A refused block gives back the nonces of the state before it.
     let nonces := (List.range 4).map fun key =>
-      ((chain.state.accounts[ctx.setup.key key]?).map (·.nonce)).getD 0
+      ((chain.state.accounts[ctx.setup.key key]?).map (·.nonce.toNat)).getD 0
     pure { s with
       nonces, withdrawals := [], blobs := 0, live := some next
       sealed := s.sealed + (if after.isSome then 1 else 0) }

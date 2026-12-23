@@ -75,7 +75,7 @@ def configOf (fork : Fork) (schedule : Option Schedule := none) : ChainConfig wh
   activations := if fork = .daoFork then [(.homestead, .block 0), (.daoFork, .block daoBlock)]
     else [(fork, .block 0)]
   blobSchedules := if h : .dencun ≤ fork then
-      (if schedule.isSome then [(none, .time 0, scheduleAt fork h schedule)] else [])
+      (if schedule.isSome then [⟨none, .time 0, scheduleAt fork h schedule⟩] else [])
     else []
 
 /-- The fork of a block number on the chain of a fork. -/
@@ -166,7 +166,7 @@ def compareBlock {fork : Fork} (chain : BlockChain) (answer : List String) :
         match runBody chain block with
         | .ok result =>
           failWith s!"EthLib refuses a block that the reference accepts.\n  \
-            {stateDifference (showState result.post) theirs}"
+            {stateDifference (showState result.postState) theirs}"
         | .error _ => failWith "EthLib refuses a block that the reference accepts"
       kindOf e === kindOfReference (verdict.drop 1)
       let kind := kindOf e
@@ -389,7 +389,7 @@ def wholeBlock (setup : Setup) (only : Option (Fork × String) := none) : Proper
       | .ok result =>
         for outcome in ["ok", "revert", "oog", "halt"] do
           classify s!"valid with a transaction that ends in {outcome}"
-            (result.output.results.any fun r => outcomeOf r.error = outcome)
+            (result.output.transactionResults.any fun r => outcomeOf r.error = outcome)
         classify "valid with requests" (!result.output.requests.isEmpty)
         classify "valid with logs" (!result.output.logs.isEmpty)
       | .error _ => pure ()
