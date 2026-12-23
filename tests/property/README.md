@@ -58,7 +58,7 @@ The driver fails when such a property passes: the finding is gone, and the prope
 | `serialization-property` | `ssz-specs`, remerkleable, the `rlp` package, `cryptography` for DER |
 | `hashes-property` | hashlib, `cryptography`, pycryptodome, crc32c |
 | `curves-property` | coincurve, eth-keys, OpenSSL, py_ecc, arkworks, milagro, c-kzg-4844 |
-| `networking-property` | cramjam, aioquic, noiseprotocol, and references written from the texts |
+| `networking-property` | cramjam, aioquic, noiseprotocol, py-multiaddr, and references written from the texts |
 | `decoders-property` | the `protobuf` package, aioquic, `cryptography`, and readers written from the texts |
 | `evm-property` | the Python execution-specs, at every fork they have |
 | `execution-property` | the Python execution-specs, eth-account, py-trie, eth-bloom |
