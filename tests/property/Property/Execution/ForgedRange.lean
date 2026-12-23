@@ -119,6 +119,13 @@ partial def Forged.hashedBelow : Forged → List ByteArray
     (if child.isHashed hold then [child.encoding] else []) ++ child.hashedBelow
   | _ => []
 
+/-- The size in bytes of each leaf of a trie. -/
+partial def Forged.leafSizes : Forged → List Nat
+  | .leaf path value => [(enc (Forged.leaf path value).item).size]
+  | .extension _ _ child => child.leafSizes
+  | .branch children _ => children.flatMap fun (_, _, child) => child.leafSizes
+  | _ => []
+
 /-- Where the keys under a path lie against a range, on the numbers of the keys.
 
 The keys under a path are those from the path with zeros after it to the path with `f` after it.
@@ -207,6 +214,8 @@ def reshapedRange : Property IO := propertyM do
     coverMin 1 "the reshaped node lies before the start" (place == some "before the start")
     coverMin 1 "the reshaped node lies after the last key" (place == some "after the last key")
     coverMin 8 "the trie is in shape" met.isNone
+    coverMin 3 "the trie holds a leaf of 31 bytes" (built.leafSizes.contains 31)
+    coverMin 3 "the trie holds a leaf of 32 bytes" (built.leafSizes.contains 32)
     label (if entries.isEmpty then "claim: no entry" else if entries.length = c.trie.length then
       "claim: the whole trie" else "claim: a part of the trie")
     label (match result with
