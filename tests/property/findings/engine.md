@@ -79,6 +79,13 @@ What follows is the finding as it was made.
 - A block below the Paris block with a time past Shanghai is of Shanghai by `ChainConfig.activeFork`; my first model said London. HARNESS, fixed.
 - PyJWT refuses a header whose `kid` is not a string; the generator no longer writes one. HARNESS, fixed.
 
+## What moved with upstream master of 2026-12-23
+
+No property was removed.
+Hegotá left master (#6784): the chain of the tests has no time for it, so version 4 of `engine_forkchoiceUpdated` and version 6 of `engine_getPayload` take every time from Amsterdam on.
+The answers of `engine_newPayload` and of `engine_forkchoiceUpdated` are structures with names (#6766, #6774).
+`engine-property` exits 0 at 100 cases on this tree, and the finding fails as designed.
+
 ## What moved with upstream master of 2026-12-11
 
 No property was removed.

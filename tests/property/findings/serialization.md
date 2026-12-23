@@ -2611,6 +2611,13 @@ It names no class.
 
 It names no class.
 
+## After the rebase of 2026-12-23
+
+The branch was rebased onto upstream master `3f288b7a4`.
+No property was removed, and `serialization-property` exits 0 at 100 cases with the finding failing as designed.
+The changes are names: the starting number of an e2store index (#6527), its error for a number of `2^64` or more (#6558), and the positions that the readers hold (#6722).
+Hegotá left master (#6784), so the forks end at Glamsterdam.
+
 ## After the rebase of 2026-12-11
 
 The branch was rebased on upstream master of 2026-12-11, 1,831 commits after its previous base.

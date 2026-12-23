@@ -114,6 +114,23 @@ These statements changed with the code they test.
   Data above the cap gets another ID than the source gives it, by a choice that EthLib writes down: a new property of the findings group, and finding 3.
 - The other changes are names (#3701, #5964).
 
+### What follows upstream master of 2026-12-23
+
+No property was removed.
+The branch was rebased onto upstream master `3f288b7a4`, and these statements changed with the code they test.
+
+- The router records the first RPC of each peer, read or ignored, for the extensions of gossipsub v1.3 (#6562), and forgets it when the peer disconnects.
+  The model keeps the same record: an RPC may change that field of the router, and the frame conditions of the commands allow nothing else new.
+  No command sends extensions or partial messages (#6645), so the three events of the score that they add are never expected: see Not covered.
+- A GRAFT that the outbound quota declines gets the PRUNE and the backoff of a GRAFT from a peer with a negative score (#7096), where the router answered nothing.
+- A join, a publish to the fanout and a heartbeat skip the peers of `fanout[topic]` that no longer announce the topic (#6437, upstream since 2026-12-16).
+  The model had not followed it: one of the two default runs of this rebase failed at a join after a peer of the fanout had unsubscribed, on the count of the mesh.
+  With the rule in the three places, the three properties of random commands pass at 1,000 sequences, three runs of three.
+- Mainnet activates Glamsterdam at 1800974423 (#6823), the `amsterdamTime` of the genesis file that `tests/sources.toml` pins, so the fork identifiers of mainnet have one more time and the heads drawn reach past it.
+- The other changes are names (#6478, #6726, #6728, #6759).
+
+`networking-property` exits 0 at 100 cases on this tree, with the five findings failing as designed.
+
 ## Findings
 
 ### 1. A Snappy preamble of six bytes is refused (OPEN)
@@ -212,6 +229,8 @@ Since #5442 it leaves the sender out, and the `Receive` command asks for that.
 
 This list is of the first round, and the decoders driver has since taken most of it: see `findings/decoders.md`.
 
+- The extensions of gossipsub v1.3 and the partial messages in the router (#6562, #6645): no command sends an Extensions control message, a partial subscription or a partial message.
+  So `extensionsAfterFirst`, `unrequestedPartial`, `partialDelivery`, `publishPartial` and the partial forwarding never run here.
 - `Quic/Frame.lean` and the decoder of `Quic/Packet.lean`: only `Packet.encode` runs, inside the protection property; aioquic's `pull_quic_header` and frame readers are the reference to use next.
 - `Quic/Tls/*` and `Libp2p/Tls.lean` (about 2,000 lines): no property; they need a TLS 1.3 reference driven message by message.
 - `Quic.Protection.retryTag` and the reserved-bit and length checks of `unprotect` beyond one changed byte.

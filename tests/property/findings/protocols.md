@@ -2,9 +2,9 @@
 
 The driver is `Property/Protocols.lean`, with its modules under `Property/Protocols/`.
 The oracle is `oracle/protocols.py`, with the modules `oracle/protocols_*.py` that it names.
-The reference is the executable consensus-specs (`eth_consensus_specs`) at the commit that `tests/sources.toml` pins (`dbc6c68e`, v1.7.0-beta.6), as `oracle/requirements-protocols.txt` lists it.
-It is the release `eth-consensus-specs==1.7.0b6` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which the oracle builds its presets from and which an install from the commit does not have.
-It runs on `eth-ssz-specs` 0.2.0, from ssz-specs at `ce349963`, which `tests/sources.toml` pins too; the release declares `eth-ssz-specs==0.1.0`, and the vectors of consensus-specs are generated on 0.1.0.
+The reference is the executable consensus-specs (`eth_consensus_specs`) at the commit that `tests/sources.toml` pins (`2c9db45b`, v1.7.0), as `oracle/requirements-protocols.txt` lists it.
+It is the release `eth-consensus-specs==1.7.0` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which the oracle builds its presets from and which an install from the commit does not have.
+It runs on `eth-ssz-specs` 0.2.0, from ssz-specs at `ce349963`, which `tests/sources.toml` pins too, and which the release declares.
 
     cd tests/property
     lake build protocols-property
@@ -15,6 +15,21 @@ It runs on `eth-ssz-specs` 0.2.0, from ssz-specs at `ce349963`, which `tests/sou
 
 The groups are `epoch`, `epoch-settled`, `operations`, `blocks`, `blocks-gloas`, `accessors`, `mutators`, `upgrades`, `whole-blocks`, `duties`, `across`, `light-client`, `gossip`, `real-bls`, `between`, `mainnet`, `pure`, `confirmation`, `optimistic` and `findings`, whose properties must fail.
 `PROTOCOLS_LOG=file` makes the oracle write every command it gets, and `ORACLE_REASONS=1` makes it print where the reference refused.
+
+## What did the rebase of 2026-12-23 change?
+
+The branch was rebased onto upstream master `3f288b7a4`, and the oracle moved to consensus-specs v1.7.0.
+No group was removed.
+
+- Hegotá left master (#6784), and Heze with it: the names of the configuration, the fork epochs that a world draws and the forks of the oracle end at Gloas.
+  `processEth1DataReset` and `processDeposit` take no proof that the fork is before Heze.
+- The assignment of a validator to a committee is a structure with names (#6741).
+- From v1.7.0-beta.6 a list of a Gloas block keeps its limit in its type (finding 6), so the reference refuses to build a longer one and no longer counts the list in `process_operations`.
+  The oracle still built such lists from Gloas, and failed there: `blocks-gloas` failed in three runs of three at 100 cases, on five payload attestations where the limit is four.
+  The oracle now adds to a list past its limit (`grow` of `oracle/consensus_ops.py`), which gives the bytes of the block, and applies the block as it reads it from those bytes (`reread`).
+  The reference refuses the block there, as EthLib does when it reads the same bytes.
+
+At 100 cases, and 30 sequences of `confirmation`, every group exits 0 on this tree, each run as a process of its own.
 
 ## What did the rebase of 2026-12-15 change?
 
@@ -829,7 +844,7 @@ The first run at v1.7.0-beta.5 met it two ways.
 A list of typed requests past a limit is refused by EthLib and read by `get_execution_requests` of the pinned release, which leaves the count to `apply_parent_execution_payload`.
 Shrunk counterexample at the minimal preset, gloas: one entry of type `02` with four consolidation requests of zero bytes, where `MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD` is 2.
 EthLib answers an error, and the pinned function the requests of root `9a7ea3ec34c9a08c3e83a30cf157fcd8a71b172142105f5dec4a03922ce8ed1c`.
-In the group `pure` the oracle applies the four limits of the requests when it reads such a list at Gloas and Heze, so both sides refuse.
+In the group `pure` the oracle applies the four limits of the requests when it reads such a list at Gloas, so both sides refuse.
 At v1.7.0-beta.5 the property of the group `findings` compared with the pinned function as it was; v1.7.0-beta.6 agrees with EthLib, so that property now runs in the `pure` group.
 
 To see it again:
@@ -895,7 +910,7 @@ A run with it must fail, which says that the property reads that constant.
   At Gloas the reference is slower still: the run there is of 14 sequences, and the confirmed block moved in one of them.
   A run of 60 sequences at Gloas and one of 300 at every fork were started and did not end in time.
   At v1.7.0-beta.5 the machine ran 30 sequences at each of the eight forks: the confirmed block moved in 9 of the 30 at Gloas, and the observed justified checkpoint moved in no sequence of any fork.
-- Heze: EthLib leaves EIP-8483 out of Heze until upstream #2011 is decided, so it cannot read a Heze state, block or list of execution requests of the pinned release; the driver stops at Gloas and omits `upgrade_to_heze`.
+- Heze: Hegotá left EthLib's master (#6784), so the driver stops at Gloas and omits `upgrade_to_heze`, which the tables above still list from an earlier tree.
 - The honest validator: `get_eth1_vote`, `compute_on_chain_aggregate`, `process_sync_committee_contributions`, the construction of attestations and aggregates of `HonestAggregation.lean`, every signing helper of `HonestValidator.lean` (they need secret keys in EthLib), `HonestBuilder.lean`.
 - Light client: `create_light_client_update` is compared with its finality and optimistic updates and one upgrade; the upgrade of a bootstrap and of a store, an update whose finalized block is of an earlier fork, and a header of an earlier fork inside a later store are not.
 - Gossip: the rules of contributions, blob and column sidecars, bids and proposer preferences.
