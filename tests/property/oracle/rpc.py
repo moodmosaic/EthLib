@@ -4,6 +4,7 @@
 # Bytes are in hexadecimal, `-` for none.  The commands are those of the modules below:
 #     rpc_fees.py     eth_feeHistory on a view of plain fields.
 #     rpc_logs.py     eth_getLogs, the receipts and the blocks of a view as JSON.
+#     rpc_filters.py  The filters and the subscriptions of a node, between two views.
 #     rpc_call.py     eth_call and eth_estimateGas on a state, with EELS.
 #     rpc_state.py    The state getters and eth_getProof, with py-trie.
 #     rpc_wire.py     The eth and snap messages, with the `rlp` package and py-trie.
@@ -19,7 +20,7 @@ import traceback
 # The interpreter runs isolated, so the directory of this file is not on the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-MODULES = ["rpc_fees", "rpc_logs", "rpc_call", "rpc_state", "rpc_wire", "rpc_era"]
+MODULES = ["rpc_fees", "rpc_logs", "rpc_filters", "rpc_call", "rpc_state", "rpc_wire", "rpc_era"]
 COMMANDS = {}
 # A module that is not there yet leaves its commands out.
 for name in MODULES:
