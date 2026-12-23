@@ -341,13 +341,13 @@ Command: `HEDGEHOG_ONLY="past the payload cap" lake exe networking-property 100`
 ### Documented choices that differ from implementations I know
 
 These are not findings of a property; the properties check EthLib's documented reading.
-
-- "A GRAFT declined under the outbound quota gets no answer.", in SOUNDNESS.md.
-  Gossipsub v1.1 says the router "only accepts the new peer in the mesh if it is an outbound connection" and names no answer.
-  go-libp2p-pubsub answers with a PRUNE; without one the peer keeps this node in its mesh.
+The list of the router is empty now, and the section on multiaddrs has those of the addresses.
 
 The router forwarded a message to every peer of the mesh, the sender included, and this list said so.
 Since #5442 it leaves the sender out, and the `Receive` command asks for that.
+
+A GRAFT declined under the outbound quota got no answer, where go-libp2p-pubsub answers with a PRUNE, and this list said so.
+Since #7096 the router answers with the PRUNE and its backoff, and the model of the commands expects both.
 
 ### Harness mistakes, one line each
 
