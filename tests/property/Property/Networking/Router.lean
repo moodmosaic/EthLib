@@ -625,7 +625,8 @@ instance : Command Join World Unit IO where
       pure w
     else
       let mesh := (peersOf s.mesh c.topic).map index
-      let fanout := w.fanoutPeers c.topic
+      -- EthLib's choice: a fanout peer that no longer announces the topic stays out of the mesh.
+      let fanout := (w.fanoutPeers c.topic).filter (w.subscribed c.topic).contains
       -- v1.0: the mesh takes the fanout peers, then peers of the topic, up to D.
       let candidates := (fanout ++ w.subscribed c.topic).eraseDups.filter (w.graftable c.topic)
       ensure (mesh.all candidates.contains) s!"the mesh {mesh} takes a peer outside {candidates}"
@@ -703,10 +704,13 @@ instance : Command Publish World Unit IO where
         targets === (w.mesh c.topic).filter ok
       else
         -- v1.0: the fanout of the topic, chosen among its peers when there is none.
-        if before.isEmpty then
+        --
+        -- EthLib's choice: the peers that no longer announce the topic leave the fanout first.
+        let still := before.filter (w.subscribed c.topic).contains
+        if still.isEmpty then
           ensure (after.all subscribed.contains) s!"the fanout {after} is outside {subscribed}"
           after.length === min params.D subscribed.length
-        else after === before
+        else after === still
         targets === after.filter ok
       let fanout := if joined || w.flood then w.fanout
         else (c.topic, w.now) :: w.fanout.filter (·.1 != c.topic)
@@ -769,6 +773,9 @@ instance : Command Heartbeat World Unit IO where
       let ok (i : Nat) : Bool := i ∉ explicitPeers && i < 10
       let more := (w.subscribed t).filter fun i => ok i && !peers.contains i
       ensure (peers.all (· < 10)) s!"the fanout of {t} keeps a peer below the publish threshold"
+      -- EthLib's choice: the peers that no longer announce the topic leave the fanout here.
+      ensure (peers.all (w.subscribed t).contains)
+        s!"the fanout of {t} is {peers}, with a peer that left the topic"
       ensure (peers.length == params.D || more.isEmpty) s!"the fanout of {t} is {peers}, short of D"
     -- v1.0: gossip for the joined topics and the fanout, to peers outside both.
     let gossip := (showControl out.control).filter fun line => (line.splitOn " IHAVE ").length == 2
