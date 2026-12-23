@@ -11,7 +11,7 @@ lake exe networking-property 1000
 ```
 
 The last run was at 1,000 cases, on upstream master of 2026-12-11: 59 properties passed, 41,141 cases in all, in about 30 seconds.
-Five properties of the group `networking: findings` fail by design, and their reports are the evidence below.
+Six properties of the group `networking: findings` fail by design, and their reports are the evidence below.
 No property found a place where EthLib computes something other than its cited source, apart from one documented and deliberate choice (finding 3).
 Two inputs are refused by EthLib and read by the Rust `snap` crate; both are OPEN.
 
@@ -63,6 +63,9 @@ Two inputs are refused by EthLib and read by the Rust `snap` crate; both are OPE
 | gossip: the data of a message within its bounds | `Gossip.decodePayload` | the Snappy decoder, the bound of the type and the payload cap | 1000 | pass |
 | reqresp: a payload reads as the consensus layer says | `ReqResp.decodePayload`, `Snappy.readFrames` | reader written from the specification, with the payload cap | 1000 | pass |
 | reqresp: the reference reads EthLib's payload | `ReqResp.encodePayload`, `encodePayloadUncompressed` | the same reader | 1000 | pass |
+| reqresp: a response stream reads as the consensus layer says | `ReqResp.readResponseStream`, `readSuccessChunk`, `readPayload` | reader written from the specification, with the bounds of each context | 1000 | pass |
+| reqresp: each side reads the response of the other | `ReqResp.encodeResponseChunk`, `encodeResponseChunkUncompressed`, `readResponseStream` | the same reader and a writer, both over cramjam | 1000 | pass |
+| reqresp: a request is taken or answered in error | `ReqResp.handleRequest` | the steps of the responder, transcribed | 1000 | pass |
 | forkid: the identifier of a head | `Devp2p.Schedule.forkId` | EIP-2124 and EIP-6122 over `zlib.crc32` | 1000 | pass |
 | forkid: mainnet's identifiers | `Devp2p.Schedule.mainnet`, `ChainConfig.mainnet` | the tables of the EIPs | 1000 | pass |
 | forkid: the validation of a remote identifier | `Devp2p.Schedule.validatePeerForkId` | the rules of EIP-2124, as geth's filter | 1000 | pass |
@@ -131,6 +134,53 @@ The branch was rebased onto upstream master `3f288b7a4`, and these statements ch
 
 `networking-property` exits 0 at 100 cases on this tree, with the five findings failing as designed.
 
+### The response stream and the request of a responder
+
+Upstream added the reader of a response stream and the handler of a request in #6559.
+Three properties compare them with `oracle/networking_reqresp.py`, and one more is in the findings group.
+The reference is written from the phase 0 networking specification, sections "Req/Resp interaction" and "SSZ-snappy encoding strategy", and from the Altair one for the context bytes, at the commit that `tests/sources.toml` pins.
+
+A stream is drawn chunk by chunk, up to five chunks.
+Half of the chunks are right: a success, context bytes that name a type, the length of the frames, whole frames.
+One in six is right but for padding chunks in its frames, which bring them up to the bound `32 + n + n / 6` on compressed bytes and past it.
+In the others each part is free: any response code, context bytes that name no type or are cut, a length beside the right one or not minimal or of ten bytes, a message of 255, 256 or 257 bytes, and any frames of the Snappy generator.
+The bounds of each context and the payload cap are wide, or sit at the size of a payload of the stream and one beside it.
+The count of chunks asked for is past the stream or within it, and the stream is cut now and then.
+
+The comparison is of the chunks read, as context bytes and payload, and of the reason for stopping.
+The reason is the end of the stream, the count, an error code with its message, or a chunk that fails, with the part that fails: the context bytes, the header or the payload.
+The specification orders those parts, since the header is validated before the payload is read.
+
+The reference makes four choices where the text leaves one, each as EthLib documents its own:
+
+- The length prefix must be minimal, which the text only recommends.
+- The stream identifier is read even for a length of zero: finding 2.
+- At the end of the stream the reason is the end, even when the count is reached too.
+- A length whose bound on compressed bytes passes 64 bits is a failure of the payload.
+  EthLib reports it with the header (`arith`), after it took the length as within its bounds.
+
+The second property writes a response with EthLib and reads it with a reader over cramjam, and the other way.
+No payload is empty there.
+The third draws a request as the payload property does, and also a few bytes with no form, for a protocol with request content and for one without.
+
+At 30,000 cases the three properties pass, in 50 seconds for the five properties named `reqresp`.
+With them the driver has 62 properties that pass and six that fail by design.
+
+## The properties of the response stream were checked with faults
+
+Each fault was seeded in EthLib in place, the driver was built and run at 300 cases with `HEDGEHOG_ONLY=reqresp`, and the file was restored.
+A run with a fault must fail, which says that a property reads that rule.
+
+| Fault | The property that failed | The shrunk case |
+| --- | --- | --- |
+| `readResponseStream` reads an error message at the payload cap, not at 256 bytes | a response stream, after 43 cases | `01 80 ff 06 00 00 73 4e 61 50 70 59`, a length of 114,560: EthLib `code 1 invalid-payload`, the reference `code 1 invalid-header` |
+| `readResponseStream` reads one chunk past the count asked for | a response stream, after 4 cases | one empty success with a count of 0: EthLib `-:- end`, the reference `- count` |
+| `readPayload` reads frames past `32 + n + n / 6` bytes | a response stream, after 53 cases | a payload of one byte behind two padding chunks, 34 bytes of frames: EthLib reads the chunk, the reference `invalid payload` |
+| `handleRequest` takes a request of one byte for a protocol without content | a request, after 43 cases | the request `00`: EthLib the empty payload, the reference an error |
+| `encodeResponseChunk` leaves the context bytes out | each side reads the other, after 38 cases | a success with the context `a1a1a1a1`: the reference `invalid context` |
+
+The other properties named `reqresp` passed in each of those runs.
+
 ## Findings
 
 ### 1. A Snappy preamble of six bytes is refused (OPEN)
@@ -176,9 +226,16 @@ EthLib's `readFrames` documents its choice: "The stream starts with the stream i
 Consequence: an encoder that writes the stream identifier with the first data, as `snap` does, sends an empty payload that EthLib refuses.
 An empty payload is the SSZ of an empty list, such as a request for zero roots.
 
+In a response stream the same choice shows at an error chunk with no message.
+A writer over cramjam writes it as the code and a length of zero, `01 00`, and EthLib's `readResponseStream` stops with the code and no message: `errorCode invalidRequest (.error (.frame (.missingStreamIdentifier none)))`.
+A reader over cramjam reads the empty message.
+The requester stops at the code on both readings, so only the message differs.
+The property `reqresp: an error chunk with no message (OPEN)` shows the two: `- code 1 invalid-payload` for EthLib and `- code 1 -` for the reference.
+The other way round, `encodeResponseChunk` writes the stream identifier after a length of zero, and a reader that reads no byte for that length takes its first byte, `ff`, as the code of a next chunk.
+
 What would decide it: what the clients send for an empty payload; I did not capture one.
 
-Command: `lake exe networking-property 100 2>&1 | grep -A8 'no chunks\|no stream'`.
+Command: `lake exe networking-property 100 2>&1 | grep -A8 'no chunks\|no stream\|no message'`.
 
 ### 3. Data that declares more than the payload cap is hashed as raw data (OPEN: documented and deliberate)
 
