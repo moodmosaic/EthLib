@@ -173,7 +173,11 @@ MAINNET_BLOCKS = [
     1150000, 1920000, 2463000, 2675000, 4370000, 7280000, 9069000, 9200000,
     12244000, 12965000, 13773000, 15050000,
 ]  # fmt: skip
-MAINNET_TIMES = [1681338455, 1710338135, 1746612311, 1764798551, 1765290071, 1767747671]
+# The last time is that of Glamsterdam, the `amsterdamTime` of the genesis file of mainnet.
+# The file is at the commit that `tests/sources.toml` pins for eth-clients/mainnet.
+MAINNET_TIMES = [
+    1681338455, 1710338135, 1746612311, 1764798551, 1765290071, 1767747671, 1800974423,
+]  # fmt: skip
 MAINNET_GENESIS = "d4e56740f876aef8c010b86a40d5f56745a118d0906a34e69aec8c0db1cb8fa3"
 # The fork identifiers that EIP-2124 and EIP-6122 list for mainnet, by head.
 MAINNET_VECTORS = {

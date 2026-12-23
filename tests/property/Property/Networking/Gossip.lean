@@ -189,7 +189,7 @@ def reqResp (oracle : Oracle) : Property IO := propertyM do
     let ask (cap : Nat) : TestT IO String :=
       oracle.ask ["reqresp_payload", toString cap, toString low, toString high, hex bytes]
     let want ← ask cap
-    answer (ReqResp.decodePayload (UInt64.ofNat cap) (UInt64.ofNat low) (UInt64.ofNat high) bytes)
+    answer (ReqResp.decodePayload (UInt64.ofNat cap) ⟨UInt64.ofNat low, UInt64.ofNat high⟩ bytes)
       === verdict want
     classify "a length within its type and above the cap"
       (want.startsWith "error" && !(← ask maxPayloadSize).startsWith "error")
@@ -207,7 +207,7 @@ def reqRespEmpty (oracle : Oracle) : Property IO := propertyM do
   pure do
     let stream ← oracle.ask ["snappy_frame_enc", "-"]
     annotate s!"cramjam frames no data as: {stream}"
-    answer (ReqResp.decodePayload (UInt64.ofNat maxPayloadSize) 0 100 ⟨#[0]⟩) === "-"
+    answer (ReqResp.decodePayload (UInt64.ofNat maxPayloadSize) ⟨0, 100⟩ ⟨#[0]⟩) === "-"
 
 /-- The data of a gossip message is within its bounds, decompressed, or refused.
 
@@ -248,7 +248,7 @@ def someForks : List Base.Fork :=
     .petersburg, .istanbul, .berlin, .london, .shapella, .dencun, .pectra, .fusaka]
 
 /-- The schedule of a chain. -/
-def Chain.schedule (c : Chain) : Devp2p.Schedule where
+def Chain.schedule (c : Chain) : Devp2p.ForkSchedule where
   genesisHash := c.genesis
   genesisTime := c.genesisTime
   config := { Base.ChainConfig.mainnet with
@@ -290,10 +290,10 @@ def forkIdMainnet (oracle : Oracle) : Property IO := propertyM do
     (1, Gen.nat (.constant 0 16000000))])
   let time ← forAll (Gen.frequency [
     (3, Gen.element [0, 1681338454, 1681338455, 1710338135, 1746612311, 1764798551, 1765290071,
-      1767747671, 1800000000]),
-    (1, Gen.nat (.constant 1681000000 1770000000))])
+      1767747671, 1800000000, 1800974422, 1800974423]),
+    (1, Gen.nat (.constant 1681000000 1810000000))])
   pure do
-    let id := Devp2p.Schedule.mainnet.forkId number time
+    let id := Devp2p.ForkSchedule.mainnet.forkId number time
     s!"{hexv id.hash} {id.next.toNat}" ===
       (← oracle.ask ["forkid_mainnet", toString number, toString time])
 
