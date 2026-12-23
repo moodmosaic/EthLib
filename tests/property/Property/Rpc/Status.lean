@@ -24,7 +24,7 @@ structure ForkCase where
   deriving Repr
 
 /-- The schedule of EthLib for the chain. -/
-def ForkCase.schedule (c : ForkCase) : Schedule :=
+def ForkCase.schedule (c : ForkCase) : ForkSchedule :=
   ⟨c.genesis, c.genesisTime, ⟨1, addressOf 0xde 0x90, c.activations, []⟩, c.merge⟩
 
 /-- The words of the chain in a command of the oracle. -/

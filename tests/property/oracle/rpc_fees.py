@@ -57,7 +57,6 @@ ORDER = [
     "bpo4",
     "bpo5",
     "glamsterdam",
-    "hegota",
 ]
 # The blob schedule of each fork: the target, the maximum and the update fraction.
 # EIP-4844 gives Cancun's, EIP-7691 Prague's, and EIP-7892 with the BPO EIPs the others.
