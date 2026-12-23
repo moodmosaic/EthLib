@@ -594,6 +594,73 @@ What remains:
 - Tries of more than 90 keys, keys of more than 70 bytes, values of more than 300 bytes.
 - Hegotá has no rule of its own in the reference: it ran beside Amsterdam, and since the rebase of 2026-12-11 beside Bogota, which changes nothing after Amsterdam yet.
 
+## Round 4: the proof of a key and the range of a trie, after #7177, #7186 and #7182
+
+The round tests what upstream changed in `Trie/Proof.lean`, `Trie/Range.lean` and `Network/Snap.lean`, on master `dd3c28931`.
+No property of the round found a defect in EthLib.
+
+### The proof of one key
+
+Two questions, each with the trie itself as the ground truth.
+
+- Agreement: a proof that an honest prover makes is accepted, with the value of the key or its absence.
+  The prover is py-trie, on tries of generated keys and values.
+- Soundness: what EthLib accepts for a root and a key is what the trie of that root holds.
+  The proofs are those of a trie, changed, and those of tries built node by node, which a real trie never shows.
+
+| Property | EthLib definitions | What it compares | Result at 1,000 cases |
+| --- | --- | --- | --- |
+| the proof of a key is py-trie's | `getProof`, `verifyProof` | the proof is the nodes of py-trie that a parent holds by hash; EthLib reads the value or the absence from it; py-trie reads the same from EthLib's proof, in 99.7% of the cases, and raises in the others | pass |
+| a leaf at the edge of 32 bytes is held as py-trie holds it | `root`, `getProof`, `verifyProof`, `encodeInternalNode`, `checkReference`, `resolve` | one key of a trie gets the value that gives its leaf 30, 31, 32 or 33 bytes; the root is that of execution-specs, the proof is py-trie's and lists the leaf from 32 bytes on, both read the value, and the proof with the leaf moved is refused | pass; 31 bytes 19.7%, 32 bytes 17.0% |
+| an accepted proof does not lie | `verifyProof` | a proof with up to two changes, against the root of its trie or of the trie after one more write; an accepted value is the value in the trie of the root | pass; another root 18.9%, a node of no trie 16.4% |
+| a proof of a trie built node by node shows what its nodes say | `verifyProof`, `walk`, `resolve`, `decodeNode`, `checkReference`, `decode` | a model that reads the generated nodes; now also a node in bytes that RLP does not write, and an extension that holds the empty byte string | pass; not RLP 5.5%, refused as `rlp` 5.2% |
+| a child at the edge of 32 bytes is read as Appendix D holds it | `checkReference`, `resolve`, `decodeNode` | a branch of two leaves, one of 30 to 33 bytes held inside or by hash; the value when held as Appendix D says, else a refusal; the other key is refused only under a long leaf inside the branch | pass; each of 8 classes 11% to 13% |
+
+The changes of a proof that the round adds, with what was already there:
+
+| Change | Where | Since |
+| --- | --- | --- |
+| a node dropped, repeated, rewritten as an item, a byte changed, the tail of another key's proof | an accepted proof does not lie | round 1 |
+| a node of no trie added | an accepted proof does not lie | round 4 |
+| the root of another trie | an accepted proof does not lie | round 4 |
+| a node after the last one of the path | a proof of a trie built node by node | round 3 |
+| a child inside its parent though long, by hash though short | a proof of a trie built node by node | round 3; refused since #7186 |
+| the same at exactly 31 and 32 bytes | a child at the edge of 32 bytes | round 4 |
+| a leaf with an empty value | a proof of a trie built node by node | round 3; absent since #7177 |
+| a branch of one child, an extension onto a leaf or onto an extension | a proof of a trie built node by node | round 3; refused since #7186 |
+| an extension that holds the empty byte string | a proof of a trie built node by node | round 4 |
+| a node with its length in the long form, with a leading zero in its length, with a byte after it, or with a value of one byte written as a string | a proof of a trie built node by node | round 4 |
+
+The answer of go-ethereum for a slot of an account with no storage, the finding of round 1, holds as before: neither #7177 nor #7186 changed it.
+"go-ethereum's answer for a slot of an empty storage holds" passed on the rebased tree before any port, and passes now.
+
+Each fault below was seeded in `EthLib/Execution/Trie/Proof.lean`, the driver rebuilt, and the six properties run at 500 cases.
+Each made a property fail, and the file was restored after each.
+
+| Fault | Fails | After |
+| --- | --- | --- |
+| `walk` gives the empty value of a leaf (#7177 undone) | node by node | 47 tests |
+| `checkReference` takes a child of 32 bytes inside its parent | a child at the edge; node by node | 4; 216 |
+| `checkReference` refuses a child of 31 bytes inside its parent | a leaf at the edge; a child at the edge; py-trie's; node by node | 4; 5; 16; 446 |
+| a branch does not check how it holds its children | a child at the edge; node by node | 6; 99 |
+| `resolve` takes a node of 31 bytes by its hash | a child at the edge; node by node | 1; 143 |
+| `resolve` refuses a node of 32 bytes by its hash | a leaf at the edge; a child at the edge; py-trie's; node by node | 1; 1; 129; 236 |
+| the root is no exception to the 32 bytes | py-trie's; a leaf at the edge; node by node | 2; 2; 36 |
+| a branch of one item passes | node by node | 50 |
+| the value of a branch does not count as an item | node by node; py-trie's; a leaf at the edge | 32; 63; 22 |
+| an extension takes any list inside it | node by node | 203 |
+| an extension takes the empty byte string | node by node, at 3,000 cases | 296 |
+| `walk` does not check the node that an extension holds by hash | node by node | 6 |
+| nodes after the path are ignored | node by node; a leaf at the edge | 5; 4 |
+
+Notes, none a finding:
+
+- py-trie lists every node on a path, also the ones inside their parents, and EthLib refuses a proof that lists one as `unusedNodes`.
+  It is the rule since round 1, as go-ethereum lists only the nodes held by hash, and neither change touched it.
+  The property of the leaf at the edge now states it: a leaf below 32 bytes added to its proof is refused.
+- py-trie reads 16.7% of the tries that Appendix D never builds, and gives what their nodes say.
+  It refuses every node in bytes that RLP does not write, as EthLib does.
+
 ## The second rebase of 2026-12-23
 
 The branch was rebased onto upstream master `dd3c28931`.

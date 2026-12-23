@@ -163,6 +163,8 @@ inductive Forged where
   | branch (children : List (Nibble × Hold × Forged)) (value : ByteArray)
   /-- An item that is no node, or a reference that is neither empty nor a hash. -/
   | broken (name : String) (item : Item)
+  /-- A node in bytes that RLP does not write for it, held by the hash of those bytes. -/
+  | misencoded (form : Nat) (node : Forged)
 
 instance : Inhabited Forged := ⟨.leaf [] .empty⟩
 
@@ -177,6 +179,19 @@ partial def Forged.text : Forged → String
       s!"{nibble.val}: {reprStr hold} {child.text}"
     s!"branch([{", ".intercalate parts}], {hex value})"
   | .broken name _ => s!"broken({name})"
+  | .misencoded form node => s!"misencoded({form}, {node.text})"
+
+/-- The bytes of a list in a form that RLP does not write, from its encoding.
+
+- Form 0: the length in the long form where the short one holds it, or with a leading zero.
+- Any other form: one byte after the item. -/
+def otherForm (form : Nat) (encoded : ByteArray) : ByteArray :=
+  let first := (encoded.data.getD 0 0).toNat
+  let rest := encoded.extract 1 encoded.size
+  if form = 0 ∧ 0xc0 ≤ first ∧ first ≤ 0xf7 then ⟨#[0xf8, UInt8.ofNat (first - 0xc0)]⟩ ++ rest
+  else if form = 0 ∧ first = 0xf8 then ⟨#[0xf9, 0x00]⟩ ++ rest
+  else if form = 0 ∧ first = 0xf9 then ⟨#[0xfa, 0x00]⟩ ++ rest
+  else encoded ++ ⟨#[0x00]⟩
 
 mutual
 
@@ -190,13 +205,28 @@ partial def Forged.item : Forged → Item
       | some (_, hold, child) => child.held hold
       | none => .bytes .empty) ++ [.bytes value])
   | .broken _ item => item
+  | .misencoded _ node => node.item
 
-/-- What a parent writes for a child: its structure, or the hash of its encoding. -/
+/-- The bytes of a node: the encoding of its structure, or the other form of it.
+
+Form 2 of a leaf with a value of one byte below `0x80` writes that byte as a string of one byte.
+-/
+partial def Forged.encoding : Forged → ByteArray
+  | .misencoded 2 (.leaf path value) =>
+    let payload := enc (.bytes (hpOf path true)) ++ ⟨#[0x81]⟩ ++ value
+    if value.size = 1 ∧ value.data.getD 0 0 < 0x80 ∧ payload.size < 56 then
+      ⟨#[UInt8.ofNat (0xc0 + payload.size)]⟩ ++ payload
+    else otherForm 1 (enc (Forged.leaf path value).item)
+  | .misencoded form node => otherForm form (enc node.item)
+  | node => enc node.item
+
+/-- What a parent writes for a child: its structure, or the hash of its bytes. -/
 partial def Forged.held (node : Forged) (hold : Hold) : Item :=
   let item := node.item
-  let digest : Item := .bytes ⟨(keccak256 (enc item)).toArray⟩
+  let digest : Item := .bytes ⟨(keccak256 node.encoding).toArray⟩
   match node, hold with
   | .broken _ _, _ => item
+  | .misencoded _ _, _ => digest
   | _, .inside => item
   | _, .byHash => digest
   | _, .canonical => if (enc item).size < 32 then item else digest
@@ -207,6 +237,7 @@ end
 def Forged.isHashed (node : Forged) (hold : Hold) : Bool :=
   match node, hold with
   | .broken _ _, _ => false
+  | .misencoded _ _, _ => true
   | _, .inside => false
   | _, .byHash => true
   | _, .canonical => 32 ≤ (enc node.item).size
@@ -227,6 +258,9 @@ inductive Verdict where
 def unbuiltNames : List String := [
   "a long child inside its parent", "a short child by hash", "a branch of fewer than two items",
   "an extension onto a node that is no branch"]
+
+/-- The name of a node whose bytes are not the ones that RLP writes. -/
+def misencodedName : String := "a node in a form that RLP does not write"
 
 /-- Whether a node is a branch as the check of an extension reads it: a list of 17 items. -/
 def Forged.isBranch : Forged → Bool
@@ -264,6 +298,7 @@ Each node that the path reaches must be one that the composition `c` of Appendix
 - A child held by hash encodes in 32 bytes or more.
 - A branch sets two or more of its 16 children and its value.
 - The child of an extension is a branch, also when the path leaves the extension.
+  An extension that holds the empty byte string holds no branch.
 
 A leaf with an empty value sets no key, as a branch with an empty value sets none. -/
 partial def Forged.walk (node : Forged) (path : List Nibble) (proof : List ByteArray) :
@@ -271,11 +306,14 @@ partial def Forged.walk (node : Forged) (path : List Nibble) (proof : List ByteA
   let enter (hold : Hold) (child : Forged) (rest : List Nibble) (underExtension : Bool) :
       Verdict × List ByteArray :=
     if child.isHashed hold then
-      let encoded := enc child.item
-      if encoded.size < 32 then (.unbuilt "a short child by hash", proof ++ [encoded])
-      else if underExtension ∧ !child.isBranch then
-        (.unbuilt "an extension onto a node that is no branch", proof ++ [encoded])
-      else child.walk rest (proof ++ [encoded])
+      let encoded := child.encoding
+      match child with
+      | .misencoded _ _ => child.walk rest (proof ++ [encoded])
+      | _ =>
+        if encoded.size < 32 then (.unbuilt "a short child by hash", proof ++ [encoded])
+        else if underExtension ∧ !child.isBranch then
+          (.unbuilt "an extension onto a node that is no branch", proof ++ [encoded])
+        else child.walk rest (proof ++ [encoded])
     else child.walk rest proof
   match node with
   | .leaf rest value => (if rest != path ∨ value.isEmpty then .absent else .value value, proof)
@@ -284,7 +322,7 @@ partial def Forged.walk (node : Forged) (path : List Nibble) (proof : List ByteA
     else match child.badReference hold with
     | some verdict => (verdict, proof)
     | none =>
-      if child.isInside hold ∧ !child.isBranch then
+      if (child.isInside hold ∧ !child.isBranch) ∨ child.item == .bytes .empty then
         (.unbuilt "an extension onto a node that is no branch", proof)
       else if segment == path.take segment.length then
         enter hold child (path.drop segment.length) true
@@ -305,6 +343,7 @@ partial def Forged.walk (node : Forged) (path : List Nibble) (proof : List ByteA
         | some (_, hold, child) => enter hold child rest false
         | none => (.absent, proof)
   | .broken name _ => (.broken name, proof)
+  | .misencoded _ _ => (.broken misencodedName, proof)
 
 /-- How a parent holds a child: mostly as the Yellow Paper says. -/
 def genHold : Gen Hold :=
@@ -312,9 +351,14 @@ def genHold : Gen Hold :=
 
 /-- How a parent holds a child on the path: mostly as the Yellow Paper says, else the other way.
 
-A short child is rare on a path, so it is held the other way more often than a long one. -/
+A short child is rare on a path, so it is held the other way more often than a long one.
+
+A child of exactly 31 or 32 bytes, at the edge of the rule, is held each way as often. -/
 def genHoldFor (child : Forged) : Gen Hold :=
-  if (enc child.item).size < 32 then Gen.frequency [(4, pure .canonical), (1, pure .byHash)]
+  let size := (enc child.item).size
+  if size = 31 then Gen.element [.canonical, .byHash]
+  else if size = 32 then Gen.element [.canonical, .inside]
+  else if size < 32 then Gen.frequency [(3, pure .canonical), (1, pure .byHash)]
   else Gen.frequency [(10, pure .canonical), (1, pure .inside)]
 
 /-- An item that is no node, with its name. -/
@@ -344,14 +388,27 @@ def genBeside (path : List Nibble) : Gen (List Nibble) := do
   let nibble ← genNibble
   Gen.element [path.dropLast ++ [nibble], path.dropLast, path ++ [nibble]]
 
+/-- A leaf of a path whose encoding has exactly 31 or 32 bytes, where a value gives it that.
+
+A value of two bytes or more adds its length to the size of the leaf with a value of one byte.
+-/
+def genEdgeLeaf (path : List Nibble) : Gen Forged := do
+  let size ← Gen.element [31, 32]
+  let withOne := (enc (Forged.leaf path ⟨#[0x80]⟩).item).size
+  if withOne + 1 ≤ size then Forged.leaf path <$> genBytesN (size - withOne + 1)
+  else Forged.leaf path <$> genValue
+
 /-- The end of a spine: a leaf of the path, a leaf beside it, a leaf with no value, or no node.
 
-Half the values are short, so that a leaf of a short path lies inside its parent. -/
+Half the values are short, so that a leaf of a short path lies inside its parent.
+
+Some leaves have exactly 31 or 32 bytes, and some are in bytes that RLP does not write. -/
 def genLeafFor (path : List Nibble) : Gen Forged :=
   let value := Gen.frequency [(1, genBytes (.constant 1 3)), (2, genValue)]
-  Gen.frequency [(5, Forged.leaf path <$> value),
-    (2, Forged.leaf <$> genBeside path <*> value),
-    (1, pure (.leaf path .empty)), (1, genBroken)]
+  Gen.frequency [(10, Forged.leaf path <$> value), (2, genEdgeLeaf path),
+    (4, Forged.leaf <$> genBeside path <*> value),
+    (2, pure (.leaf path .empty)), (2, genBroken),
+    (1, Forged.misencoded <$> Gen.nat (.constant 0 2) <*> (Forged.leaf path <$> value))]
 
 /-- A leaf off the path: mostly short, so that its branch holds it inside as Appendix D says. -/
 def genOffPath : Gen (Nibble × Hold × Forged) :=
@@ -374,7 +431,10 @@ def genForgedAt (depth : Nat) (path : List Nibble) (underExtension : Bool := fal
         (1, pure path.length)]
       let segment ← Gen.frequency [(7, pure (path.take length)),
         (1, (path.take (length - 1) ++ [·]) <$> genNibble), (1, pure [])]
-      let child ← genForgedAt depth (path.drop segment.length) (underExtension := true)
+      -- Now and then the extension holds no child at all, the empty byte string.
+      let child ← Gen.frequency [
+        (12, genForgedAt depth (path.drop segment.length) (underExtension := true)),
+        (1, pure (.broken "no node under an extension" (.bytes .empty)))]
       pure (.extension segment (← genHoldFor child) child)
     let branch : Gen Forged := do
       let others ← Gen.frequency [(1, pure []), (8, Gen.list (.constant 1 3) genOffPath)]
@@ -393,8 +453,9 @@ def genForgedAt (depth : Nat) (path : List Nibble) (underExtension : Bool := fal
       Gen.frequency [(1, genLeafFor path), (if path.isEmpty then 0 else 1, extension),
         (12, branch), (1, genBroken)]
     else
-      Gen.frequency [(2, genLeafFor path), (if path.isEmpty then 0 else 3, extension),
-        (4, branch), (1, genBroken)]
+      Gen.frequency [(8, genLeafFor path), (if path.isEmpty then 0 else 12, extension),
+        (16, branch), (4, genBroken),
+        (1, Forged.misencoded <$> Gen.nat (.constant 0 1) <*> branch)]
 
 /-- The nibbles of bytes, the high one first, apart from EthLib's. -/
 def nibblesOf (bytes : ByteArray) : List Nibble :=
@@ -422,6 +483,10 @@ structure PathMet where
   longInside : Bool := false
   shortHashed : Bool := false
   nestedInside : Bool := false
+  inside31 : Bool := false
+  hashed31 : Bool := false
+  inside32 : Bool := false
+  hashed32 : Bool := false
   deriving Inhabited
 
 /-- What the rest of a path meets from a node on; `within` says the node is inside its parent. -/
@@ -431,13 +496,18 @@ partial def metBy (node : Forged) (path : List Nibble) (within : Bool) (met : Pa
     let size := (enc child.item).size
     let isNode := match child with
       | .broken _ _ => false
+      | .misencoded _ _ => false
       | _ => true
     let met := { met with
       inside := met.inside || (isNode && !hashed)
       hashed := met.hashed || hashed
       longInside := met.longInside || (isNode && !hashed && 32 ≤ size)
-      shortHashed := met.shortHashed || (hashed && size < 32)
-      nestedInside := met.nestedInside || (isNode && !hashed && within) }
+      shortHashed := met.shortHashed || (isNode && hashed && size < 32)
+      nestedInside := met.nestedInside || (isNode && !hashed && within)
+      inside31 := met.inside31 || (isNode && !hashed && size = 31)
+      hashed31 := met.hashed31 || (isNode && hashed && size = 31)
+      inside32 := met.inside32 || (isNode && !hashed && size = 32)
+      hashed32 := met.hashed32 || (isNode && hashed && size = 32) }
     metBy child rest (isNode && !hashed) met
   match node with
   | .leaf rest value =>
@@ -462,6 +532,7 @@ partial def metBy (node : Forged) (path : List Nibble) (within : Bool) (met : Pa
       | some (_, hold, child) => enter hold child rest met
       | none => { met with emptySlot := true }
   | .broken _ _ => met
+  | .misencoded _ _ => met
 
 /-- A proof of a trie built node by node shows what the model reads from the nodes.
 
@@ -474,11 +545,18 @@ A parent holds a child by the rule of the Yellow Paper, or the other way.
 - A path that ends at a leaf with an empty value: the verifier shows the absence.
 - A path that reaches an item that is no node: the verifier refuses the proof.
 - A path that reaches a node that Appendix D never builds: the verifier refuses the proof.
+- A path that reaches a node in bytes that RLP does not write: the verifier refuses the proof.
 - A node after the last one of the path: the verifier refuses the proof.
+
+Now and then a child has exactly 31 or 32 bytes, the two sizes at the edge of the rule.
+
+The property of the leaf at the edge draws each of them, held each way, as often as another.
 
 py-trie reads the same proof, and where it answers it gives the answer of the model.
 
-py-trie also reads the nodes that Appendix D never builds, which is only counted. -/
+py-trie also reads the nodes that Appendix D never builds, which is only counted.
+
+It refuses each node in bytes that RLP does not write, as the verifier does. -/
 def forgedProof (oracle : Oracle) : Property IO := propertyM do
   let secured ← forAll Gen.bool
   let key ← forAllWith hex (genBytes (.constant 0 4))
@@ -487,7 +565,7 @@ def forgedProof (oracle : Oracle) : Property IO := propertyM do
   let asked ← forAllWith hex (Gen.frequency [(6, pure key), (1, genBytes (.constant 0 4))])
   let extra ← forAll (Gen.frequency [(9, pure false), (1, pure true)])
   pure do
-    let rootBytes := enc node.item
+    let rootBytes := node.encoding
     let rootHash := keccak256 rootBytes
     let (verdict, below) := node.walk (pathOf secured asked) []
     let proof := rootBytes :: below ++ (if extra then [⟨#[0x80]⟩] else [])
@@ -527,7 +605,14 @@ def forgedProof (oracle : Oracle) : Property IO := propertyM do
     coverMin 8 "path: a child by hash" shape.hashed
     coverMin 2 "path: a long child inside its parent" shape.longInside
     coverMin 1 "path: a short child by hash" shape.shortHashed
-    coverMin 1 "path: a child inside a child inside its parent" shape.nestedInside
+    classify "path: a child inside a child inside its parent" shape.nestedInside
+    classify "edge: a child of 31 bytes inside its parent" shape.inside31
+    classify "edge: a child of 31 bytes by hash" shape.hashed31
+    classify "edge: a child of 32 bytes by hash" shape.hashed32
+    classify "edge: a child of 32 bytes inside its parent" shape.inside32
+    coverMin 1 "model: a node in a form that RLP does not write" (!extra && match verdict with
+      | .broken found => found == misencodedName
+      | _ => false)
     if extra then got === "error"
     else match verdict with
       | .value bytes => got === hex bytes
@@ -545,7 +630,10 @@ def forgedProof (oracle : Oracle) : Property IO := propertyM do
       | .absent =>
         coverMin 10 "py-trie answers, absent" (reference != "error")
         if reference ≠ "error" then reference === "absent"
-      | .broken _ => classify "py-trie accepts an item that is no node" (reference != "error")
+      | .broken name =>
+        classify "py-trie accepts an item that is no node" (reference != "error")
+        -- py-trie reads no node in bytes that RLP does not write.
+        if name == misencodedName then reference === "error"
       | .unbuilt _ =>
         classify "py-trie accepts a node that Appendix D never builds" (reference != "error")
 
@@ -590,5 +678,132 @@ def brokenNode : Property IO := propertyM do
     match result with
     | .error error => label s!"EthLib: refuses, {errorName error}"
     | .ok value => failWith s!"EthLib accepts the proof: {hex (value.getD .empty)}"
+
+/-- The classes of the leaf at the edge: its size, and how the branch holds it. -/
+def edgeNames : List String :=
+  [30, 31, 32, 33].flatMap fun size =>
+    [s!"a leaf of {size} bytes inside its parent", s!"a leaf of {size} bytes by hash"]
+
+/-- A child at the edge of 32 bytes is read as Appendix D holds it, and refused the other way.
+
+The root is a branch of two leaves, and the leaf of the key has 30, 31, 32 or 33 bytes.
+
+The branch holds that leaf inside its encoding or by its hash, at each size.
+
+- Below 32 bytes inside the branch, or from 32 bytes on by hash: the verifier gives the value.
+- The other way: the verifier refuses the proof.
+
+The second leaf is short and inside the branch.
+
+Its proof is the root alone, and it holds unless the branch holds a long leaf inside.
+
+The model of the tries built node by node gives the same two answers. -/
+def edgeChild : Property IO := propertyM do
+  let key ← forAllWith hex (genBytes (.constant 1 3))
+  let size ← forAll (Gen.nat (.constant 30 33))
+  let inside ← forAll Gen.bool
+  let fill ← forAll genByte
+  let otherValue ← forAllWith hex (genBytes (.constant 1 2))
+  pure do
+    let first :: rest := pathOf false key | failWith "a key of no nibble"
+    -- A value of two bytes or more adds its length to the size of the leaf with one byte.
+    let withOne := (enc (Forged.leaf rest ⟨#[0x80]⟩).item).size
+    let value := bytesOf (List.replicate (size - withOne + 1) fill)
+    let leaf := Forged.leaf rest value
+    (enc leaf.item).size === size
+    let other : Nibble := ⟨(first.val + 1) % 16, by omega⟩
+    let otherKey := key.set! 0 (UInt8.ofNat (other.val * 16 + (key.data.getD 0 0).toNat % 16))
+    let node := Forged.branch [(first, if inside then .inside else .byHash, leaf),
+      (other, .canonical, .leaf rest otherValue)] .empty
+    let rootBytes := enc node.item
+    let rootHash := keccak256 rootBytes
+    coverOne 3 edgeNames
+      s!"a leaf of {size} bytes {if inside then "inside its parent" else "by hash"}"
+    let answerOf (verdict : Verdict) : String := match verdict with
+      | .value bytes => hex bytes
+      | .absent => "absent"
+      | _ => "error"
+    -- The key of the leaf at the edge.
+    let (verdict, below) := node.walk (pathOf false key) []
+    let result := verifyProof keccak256 rootHash false key (rootBytes :: below)
+    annotate s!"EthLib: {repr result}"
+    proofAnswer result === (if inside == decide (size < 32) then hex value else "error")
+    proofAnswer result === answerOf verdict
+    -- The key of the other leaf, whose path does not enter the leaf at the edge.
+    let (otherVerdict, otherBelow) := node.walk (pathOf false otherKey) []
+    let otherResult := verifyProof keccak256 rootHash false otherKey (rootBytes :: otherBelow)
+    annotate s!"EthLib, the other key: {repr otherResult}"
+    proofAnswer otherResult === (if inside ∧ 32 ≤ size then "error" else hex otherValue)
+    proofAnswer otherResult === answerOf otherVerdict
+
+/-- The rest of the path that the leaf of a key stores, where the path of the key ends at a leaf. -/
+def leafRestAt : Nat → List (List Nibble × ByteArray) → Nat → List Nibble → Option (List Nibble)
+  | 0, _, _, _ => none
+  | fuel + 1, obj, level, path =>
+    match nodeAt obj level with
+    | some (.leaf rest _) => if rest = path then some rest else none
+    | some (.extension segment _) =>
+      if segment = path.take segment.length then
+        leafRestAt fuel obj (level + segment.length) (path.drop segment.length)
+      else none
+    | some (.branch _ _) =>
+      match path with
+      | [] => none
+      | nibble :: rest =>
+        leafRestAt fuel (obj.filter fun (key, _) => key[level]? = some nibble) (level + 1) rest
+    | none => none
+
+/-- A leaf at the edge of 32 bytes, in a trie that EthLib builds, is held as py-trie holds it.
+
+One key of a trie gets a value of the length that gives its leaf 30, 31, 32 or 33 bytes.
+
+- The root is the root of execution-specs.
+- The proof of the key is py-trie's: it lists the leaf from 32 bytes on, and not below.
+- EthLib reads the value from the proof, and py-trie reads it from the same proof.
+- The proof with the leaf taken out, or added where it is not listed, is refused.
+
+The shape of a trie depends on its keys alone, so the length of the value is known beforehand.
+
+A key whose path ends at no leaf, or at a leaf of a long path, keeps a value of two bytes. -/
+def edgeLeaf (oracle : Oracle) : Property IO := propertyM do
+  let (style, writes) ← forAllWith (fun c => showWrites c.2) genTrieCase
+  let key ← forAllWith hex (Gen.frequency [(1, genKeyIn style),
+    (if writes.isEmpty then 0 else 3, Gen.element (writes.map Prod.fst))])
+  let size ← forAll (Gen.nat (.constant 30 33))
+  let fill ← forAll genByte
+  pure do
+    let short : ByteArray := ⟨#[fill, fill]⟩
+    let path := pathOf false key
+    let restOf (value : ByteArray) : Option (List Nibble) :=
+      leafRestAt (path.length + 2) (pathsOf (trieOf false (writes ++ [(key, value)]))) 0 path
+    -- A value of two bytes or more adds its length to the size of the leaf with one byte.
+    let value := match restOf short with
+      | some rest =>
+        let withOne := (enc (Forged.leaf rest ⟨#[0x80]⟩).item).size
+        if withOne + 1 ≤ size then bytesOf (List.replicate (size - withOne + 1) fill) else short
+      | none => short
+    let writes := writes ++ [(key, value)]
+    let trie := trieOf false writes
+    let leafBytes := (restOf value).map fun rest => enc (Forged.leaf rest value).item
+    let leafSize := (leafBytes.map (·.size)).getD 0
+    let isRoot := trie.data.length = 1
+    for edge in [30, 31, 32, 33] do
+      coverMin 4 s!"the leaf of the key has {edge} bytes" (leafSize = edge)
+    classify "the leaf of the key is the root" isRoot
+    classify "the path of the key ends at no leaf" leafBytes.isNone
+    labelTrie trie
+    let .ok rootHash := root keccak256 trie | failWith "no root"
+    hexV rootHash === (← oracle.ask (["trieroot", "0"] ++ writes.map pairWord))
+    let proof := (getProof keccak256 trie key).toOption.getD []
+    " ".intercalate (hexV rootHash :: proof.map hex) ===
+      (← oracle.ask (["trieproof", hex key] ++ writes.map pairWord))
+    proofAnswer (verifyProof keccak256 rootHash false key proof) === hex value
+    (← oracle.ask (["trieverify", hexV rootHash, hex key] ++ proof.map hex)) === hex value
+    if let some leaf := leafBytes then
+      let listed := proof.any (·.data == leaf.data)
+      listed === (isRoot || decide (32 ≤ leafSize))
+      -- The leaf where Appendix D does not put it: taken out of the proof, or added to it.
+      let moved := if listed then proof.filter (·.data != leaf.data) else proof ++ [leaf]
+      proofAnswer (verifyProof keccak256 rootHash false key moved) === "error"
 
 end ExecutionProperty
