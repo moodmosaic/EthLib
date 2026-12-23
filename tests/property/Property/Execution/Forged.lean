@@ -86,7 +86,7 @@ def hexPrefixEncode (oracle : Oracle) : Property IO := propertyM do
     hex compact === (← oracle.ask ["hp", nibblesText path, if isLeaf then "1" else "0"])
     hex compact === hex (hpOf path isLeaf)
     match compactToNibbleList compact with
-    | .ok (back, flag) =>
+    | .ok ⟨back, flag⟩ =>
       nibblesText back === nibblesText path
       flag === isLeaf
     | .error error => failWith s!"the encoding does not decode: {repr error}"
@@ -130,7 +130,7 @@ def hexPrefixDecode (oracle : Oracle) : Property IO := propertyM do
     coverMin 4 "an encoding of one nibble" (expected == "an encoding" && bytes.size = 1 &&
       high % 2 = 1)
     match compactToNibbleList bytes with
-    | .ok (path, isLeaf) =>
+    | .ok ⟨path, isLeaf⟩ =>
       expected === "an encoding"
       hex bytes === (← oracle.ask ["hp", nibblesText path, if isLeaf then "1" else "0"])
       isLeaf === decide (2 ≤ high)

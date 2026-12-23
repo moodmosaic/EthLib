@@ -139,7 +139,7 @@ def txBytes (type : Nat) (fields : Item) : ByteArray :=
 /-- The fields with the gas limit a little off the least one of the fork, if they decode. -/
 def nearMinimum (fork : Fork) (type index : Nat) (delta : Int) (fields : List Item) :
     List Item :=
-  match decodeTransaction .hegota (txBytes type (.list fields)) with
+  match decodeTransaction Fork.last (txBytes type (.list fields)) with
   | .ok tx =>
     let least : Int := minimumGas fork (Vector.replicate 20 0) tx
     fields.set index (Item.scalar (least + delta).toNat)
@@ -266,7 +266,7 @@ def labelTxCase (fork : Fork) (chain : Nat) (bytes : ByteArray) :
       label (if !chainOk then "verdict: a transaction, valid but for its chain"
         else if sender.isOk then "verdict: a transaction, valid, with a sender"
         else "verdict: a transaction, valid but for its signature")
-      if chainOk ∧ sender.isOk then label s!"valid with a sender: type {tx.type}"
+      if chainOk ∧ sender.isOk then label s!"valid with a sender: type {tx.type.toByte}"
     | .error error => label s!"verdict: a transaction, invalid, {errorName error}"
 
 /-- `checkTransaction` accepts a transaction exactly when its parts do, as the reference answered.
@@ -355,7 +355,7 @@ def bodyTransaction (oracles : Oracles) : Property IO := propertyM do
       | .error _ => "error"
       | .ok tx => s!"ok {orError (hexV <$> transactionHash tx)}"
     label (match decodeBodyTransaction c.fork.1 c.item with
-      | .ok tx => s!"verdict: a transaction of type {tx.type}"
+      | .ok tx => s!"verdict: a transaction of type {tx.type.toByte}"
       | .error error => s!"verdict: no transaction, {errorName error}")
     if 0xc0 ≤ first ∧ c.fork.1 ≥ .glamsterdam then got === "error"
     else got === (← (oracles.at c.fork).ask ["txbody", c.fork.2, hex (enc c.item)])
@@ -599,7 +599,7 @@ def genSignable (fork : Fork) (type chain : Nat) : Gen Item := do
         (6, Gen.list (.constant 1 3) authorization)]
       pure ([chainId, nonce, .scalar tip, .scalar fee, gas, to, value, data, accessList,
         .list authorizations], 4)
-  let least := match decodeTransaction .hegota
+  let least := match decodeTransaction Fork.last
       (txBytes type (withDummySignature type (.list fields))) with
     | .ok tx => minimumGas fork (Vector.replicate 20 0) tx
     | .error _ => 21000
@@ -757,7 +757,7 @@ def staticRules : Property IO := propertyM do
     coverMin 1 "a nonce of 2^64 - 2, from London" (kind = 4 && f ≥ .london && nonce = 2 ^ 64 - 2)
     coverMin 2 "a nonce of 2^64 - 1, from London" (kind = 4 && f ≥ .london && nonce = 2 ^ 64 - 1)
     coverMin 2 "a priority fee above the maximum fee" (kind = 4 && f ≥ .london && fee < tip)
-    coverMin 3 "a type that the fork does not have yet" (2 ≤ kind && tx.typeAddedAt > f)
+    coverMin 3 "a type that the fork does not have yet" (2 ≤ kind && tx.type.since > f)
     result.isOk === expected
 
 open EthLib.Execution.State in

@@ -1,4 +1,4 @@
-"""References for the forks that no release of EELS has: BPO3 to BPO5, Amsterdam and Bogota."""
+"""References for the forks that no release of EELS has: BPO3 to BPO5 and Amsterdam."""
 
 # No release has these forks.
 # So EELS is installed a second time, apart from the released package.
@@ -23,6 +23,6 @@ sys.path.insert(0, HERE)
 
 import execution  # noqa: E402
 
-execution.FORKS += ["bpo3", "bpo4", "bpo5", "amsterdam", "bogota"]
+execution.FORKS += ["bpo3", "bpo4", "bpo5", "amsterdam"]
 
 execution.main()

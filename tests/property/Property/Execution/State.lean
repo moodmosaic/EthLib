@@ -444,7 +444,7 @@ def trackerMachine : StateMachine TrackerModel Op Tracker IO where
   invariants t m := do
     t.reads === m.reads
     if m.stack.isEmpty && m.now == m.start then
-      let state := t.tx.parent.applyChanges
+      let state := t.tx.blockState.applyChanges
       stateWords state === m.stateWords
       -- The storage of an account that left the state leaves with it, whatever its address.
       for (address, _) in state.storage.toList do
@@ -486,7 +486,7 @@ def runBeside (ctx : BesideContext) (op : Op) (s : Beside) : TestT IO Beside := 
   reads === after.reads
   let mine ← match op with
     | .endTransaction =>
-      let state := tracker.tx.parent.applyChanges
+      let state := tracker.tx.blockState.applyChanges
       coverMin 7 "a state root of a state with an account" (!state.accounts.isEmpty)
       coverMin 1 "a state root of a state with two accounts or more" (2 ≤ state.accounts.size)
       coverMin 2 "a state root of a state with storage" (!state.storage.isEmpty)
@@ -667,7 +667,7 @@ def accountProofs : Property IO := propertyM do
   pure do
     let tracker := (ops.foldl (Tracker.step model.fork) .empty).step model.fork .endTransaction
     let final := (ops.foldl TrackerModel.step model).step .endTransaction
-    let state := tracker.tx.parent.applyChanges
+    let state := tracker.tx.blockState.applyChanges
     let .ok stateRootHash := stateRoot keccak256 state | failWith "no state root"
     let address := addressAt account
     let .ok answer := AccountProof.ofState keccak256 state address
@@ -751,7 +751,7 @@ def emptyStorageAnswer : Property IO := pureIO do
   let asBytes ← forAll Gen.bool
   let address := addressAt 1
   let tracker := (Tracker.empty.step .fusaka (.setBalance 1 balance)).step .fusaka .endTransaction
-  let state := tracker.tx.parent.applyChanges
+  let state := tracker.tx.blockState.applyChanges
   let .ok stateRootHash := stateRoot keccak256 state | failWith "no state root"
   let .ok answer := AccountProof.ofState keccak256 state address [⟨slotAt key, asBytes⟩]
     | failWith "no answer"
