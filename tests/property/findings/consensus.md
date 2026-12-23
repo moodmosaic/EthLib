@@ -1,12 +1,11 @@
 # Consensus: the beacon chain state transition and its helpers
 
 The driver is `Property/Consensus.lean`, with its modules under `Property/Consensus/`.
-The reference is the executable consensus-specs (`eth_consensus_specs`, minimal preset) at commit `dbc6c68e`, which is `v1.7.0-beta.6`, the pin of `tests/sources.toml`.
+The reference is the executable consensus-specs (`eth_consensus_specs`, minimal preset) at commit `2c9db45b`, which is `v1.7.0`, the pin of `tests/sources.toml`.
 `oracle/requirements-consensus.txt` lists what the oracle needs.
-It is the release `eth-consensus-specs==1.7.0b6` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which an install from the commit does not.
-The pin moved from `v1.7.0-beta.5` on 2026-12-15; the driver stops at Gloas because EthLib leaves EIP-8483 out of Heze until upstream #2011 is decided.
-It runs on `eth-ssz-specs` 0.2.0, from ssz-specs at `ce349963`, which `tests/sources.toml` pins too.
-The release declares `eth-ssz-specs==0.1.0`, and the vectors of consensus-specs are generated on 0.1.0, so the requirements file overrides that pin.
+It is the release `eth-consensus-specs==1.7.0` of PyPI: its `specs/`, `presets/` and `configs/` are the tree of that commit, and it carries the generated module of each fork, which an install from the commit does not.
+The pin moved from `v1.7.0-beta.6` on 2026-12-23; the driver stops at Gloas because EthLib's master stops at Glamsterdam (#6784).
+It runs on `eth-ssz-specs` 0.2.0, from ssz-specs at `ce349963`, which `tests/sources.toml` pins too, and which the release declares.
 
     cd tests/property
     lake exe consensus-property 1000                 # Every group.
@@ -17,6 +16,18 @@ The release declares `eth-ssz-specs==0.1.0`, and the vectors of consensus-specs 
 The groups are `pure`, `genesis`, `deposit-tree`, `scenario`, `epoch`, `epoch-settled`, `operations`, `requests`, `blocks`, `blocks-gloas`, `accessors`, `mutators` and `upgrades`.
 A full run at 1,000 cases takes about half an hour of one core per group; the groups ran side by side.
 A run at the default of 100 cases takes under four minutes.
+
+## What moved with upstream master of 2026-12-23
+
+The branch was rebased onto upstream master `3f288b7a4`, and the oracle moved to consensus-specs v1.7.0.
+No property was removed, and `consensus-property` exits 0 at 100 cases on this tree: 151 properties in under five minutes.
+
+- Hegotá left master (#6784), and Heze with it.
+  `processEth1DataReset` and `processDeposit` take no proof that the fork is before Heze, and the configuration has no epoch for Heze.
+- From v1.7.0-beta.6 a list of a Gloas block keeps its limit in its type, so the reference refuses to build a longer one and no longer counts the list in `process_operations`.
+  The oracle asked it for five payload attestations, one past the limit, and failed there: `protocols: blocks-gloas` failed in three runs of three at 100 cases.
+  The oracle now adds to the list past its limit (`grow`), and applies the block as it reads it from its bytes (`reread`), where the reference refuses it.
+  EthLib refuses the same bytes when it reads them, and from Gloas the driver takes that as the refusal that it is.
 
 ## Result
 
@@ -115,7 +126,7 @@ Each is one line, as the brief asks.
 - From Gloas: `processParentExecutionPayload` and `processPayloadAttestation` on their own, and `stateTransition` with a block signature and a state root.
   A whole `processBlock` runs them in the group `blocks-gloas`.
   The builders, their payments and their withdrawals are in the generated states, and the bid, the builder requests and the steps that read them are compared.
-- Heze: EthLib leaves EIP-8483 out of Heze until upstream #2011 is decided, so it cannot read a Heze state or block of the pinned release; the driver stops at Gloas and omits `upgrade_to_heze`.
+- Heze: Hegotá left EthLib's master (#6784), so the driver stops at Gloas and omits `upgrade_to_heze`, which the table above still lists from an earlier tree.
 - Genesis after Phase 0: EthLib defines it before Altair only, and so does this test.
 - `processExecutionPayload` with an engine that refuses, with transactions, and with execution requests in a payload; `processOperations` with more than one operation in a block (the scenario runs them one by one instead).
 - `SyncCommittee.aggregatePubkeys` on keys that are not on the curve, and a registry with two validators of one key: the generated registries hold distinct valid keys.

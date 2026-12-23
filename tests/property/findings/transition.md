@@ -119,6 +119,12 @@ The first runs showed that most blob faults were no fault at their fork; the sha
 - A block has up to six transactions of four senders, withdrawals, ommers of each age from one to seven, a parent whose gas used and blob gas move the fees, and a chain from its first block or of 254 to 300 blocks.
   One block in ten has a transaction that may not enter it, and three in ten have one field of their header changed after the reference built it.
 
+## What moved with upstream master of 2026-12-23
+
+No property was removed, and no statement changed.
+The output of a block names its transaction results and its state after (#6735, #6736), the blob schedules of a chain configuration are structures (#6754), and the nonce of an account has 64 bits (#6962).
+`transition-property` exits 0 at 100 cases on this tree, and the pinned difference fails as designed.
+
 ## Findings
 
 No BUG and no OPEN finding.

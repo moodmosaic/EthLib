@@ -214,6 +214,19 @@ What follows is the finding as it was made.
 - A total difficulty changed at the first block of a file breaks the second.
 - The command that adds a block moved the state in `next` only; see the notes below.
 
+## What moved with upstream master of 2026-12-23
+
+No property was removed.
+The branch was rebased onto upstream master `3f288b7a4`, and the model follows one change of a rule:
+
+- The nonce of an account has 64 bits (#6962), so the slim account of snap with a nonce of `2^64` or more no longer decodes.
+  `oracle/rpc_wire.py` refuses a nonce of more than 8 bytes, as EIP-2681 bounds a nonce below `2^64`; it had no bound, and "snap: the value of a slim account" failed on a nonce of 11 bytes.
+
+The other changes are names: a receipt holds the type of its transaction as a type (#6697), a block record names its state after (#6735), and the schedules of forks and of blobs are structures (#6478, #6754).
+Hegotá left master (#6784), so the forks of the fee model end at Glamsterdam.
+
+`rpc-property` exits 0 at 100 cases on this tree; the two findings above still fail as designed.
+
 ## What moved with upstream master of 2026-12-16
 
 No property was removed.  The models follow two changes in the RPC rules:

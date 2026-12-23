@@ -150,6 +150,12 @@ These statements changed with the code they test.
 - `decodeRpc` takes the payload cap and refuses an RPC past the largest gossip message (#4691); the RPC properties pass the cap of mainnet, and a new property runs the bound.
 - The other changes are names (#3701, #4249, #5964).
 
+### What follows upstream master of 2026-12-23
+
+No property was removed, and no statement changed.
+The results of RLPx, the fields of a Noise session and the step of a devp2p session are structures with names (#6726, #6728, #6759), and the forks of an ENR entry end at Glamsterdam, since Hegotá left master (#6784).
+`decoders-property` exits 0 at 100 cases on this tree.
+
 ## Findings
 
 None.
