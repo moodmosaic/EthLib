@@ -1,5 +1,6 @@
 import Hedgehog
 import Support
+import Property.Networking.Addresses
 import Property.Networking.Codecs
 import Property.Networking.Gossip
 import Property.Networking.Identity
@@ -37,6 +38,7 @@ def main (args : List String) : IO UInt32 := do
     NetworkingProperty.Wire.passing oracle cases ++
     NetworkingProperty.Gossip.passing oracle cases ++
     NetworkingProperty.Responses.passing oracle cases ++
+    NetworkingProperty.Addresses.passing oracle cases ++
     NetworkingProperty.Identity.passing oracle cases ++
     NetworkingProperty.Streams.passing cases ++
     NetworkingProperty.Router.passing cases) selection

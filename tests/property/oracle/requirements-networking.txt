@@ -1,8 +1,12 @@
 aioquic==1.8.0
+base58==2.2.0
 coincurve==21.0.0
 cramjam==2.14.0
 crc32c==2.9.post0
 cryptography==50.0.2
+multiaddr==0.3.1
 noiseprotocol==0.3.1
+py-cid==0.6.0
+py-multibase==2.1.0
 pycryptodome==4.5.0
 rlp==5.0.0

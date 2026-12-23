@@ -277,7 +277,7 @@ For the largest RPC, the reference was given 1023 bytes of overhead in place of 
 - Version 2 certificates have no second reference: `cryptography` cannot read them, so the RFC reader of the oracle judges them alone.
 - RSA certificate keys, names with nested constructed values, high tag numbers and indefinite lengths except through byte flips.
 - yamux data over 40 bytes; mplex data other than 0 to 40 bytes and around 1 MiB.
-- Text forms of peer IDs, multiaddrs, and Ed25519 or RSA peer IDs: EthLib has none.
+- Ed25519 or RSA peer IDs: EthLib has none; the text forms of peer IDs and the multiaddrs came later, and `findings/networking.md` has them.
 - The multistream model follows the module's reading where the text is silent, so it cannot fault those choices.
 
 - A discv5 session as commands (message, challenge, handshake, both directions); each step is compared alone.
