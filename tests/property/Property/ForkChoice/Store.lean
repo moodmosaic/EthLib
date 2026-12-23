@@ -275,7 +275,7 @@ def view {fork : Fork} (store : Store P fork) : String :=
     | some state =>
       match getCommitteeAssignment state (getCurrentEpoch state + UInt64.ofNat epochsAhead)
           (UInt64.ofNat validator) with
-      | .ok (some (committee, index, slot)) => s!"{committee.size}/{index}/{slot}"
+      | .ok (some ⟨committee, index, slot⟩) => s!"{committee.size}/{index}/{slot}"
       | .ok none => "none"
       | .error _ => "error"
     | none => "error"
