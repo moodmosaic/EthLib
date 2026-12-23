@@ -273,8 +273,8 @@ def slim(account):
     nonce, balance, root, code = item
     if nonce[:1] == b"\x00" or balance[:1] == b"\x00":
         return "error"
-    # The nonce has no bound here: no state trie holds one of `2^64` or more (EIP-2681).
-    if len(balance) > 32:
+    # EIP-2681 bounds a nonce below `2^64`, so a body with a longer one is no account.
+    if len(nonce) > 8 or len(balance) > 32:
         return "error"
     if len(root) not in (0, 32) or len(code) not in (0, 32):
         return "error"
