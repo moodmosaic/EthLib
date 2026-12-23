@@ -92,6 +92,10 @@ inductive ClaimChange where
   | twice (index : Nat)
   /-- A value is the empty byte string. -/
   | emptyValue (index : Nat)
+  /-- The start is the key of the trie before the range, which the claim then leaves out. -/
+  | startBack
+  /-- The start is one past the first entry. -/
+  | startPast
 
 /-- A change of a claim as a report shows it. -/
 def ClaimChange.text : ClaimChange → String
@@ -104,6 +108,8 @@ def ClaimChange.text : ClaimChange → String
   | .swap index => s!"swap {index}"
   | .twice index => s!"twice {index}"
   | .emptyValue index => s!"emptyValue {index}"
+  | .startBack => "startBack"
+  | .startPast => "startPast"
 
 /-- The kind of a change of a claim. -/
 def ClaimChange.kind (change : ClaimChange) : String := (change.text.splitOn " ").headD ""
@@ -126,6 +132,8 @@ inductive NodeChange where
   | startOnly
   /-- Only the nodes on the path of the last key. -/
   | lastOnly
+  /-- The nodes of the two paths in another trie: the same keys, with one value changed. -/
+  | otherTrie
   deriving Repr, BEq
 
 /-- A range of a trie, and what is done to it. -/
@@ -171,11 +179,11 @@ def genRangeCase : Gen RangeCase := do
     (1, ClaimChange.fake <$> genStart style trie <*> genRangeValue),
     (1, pure .clear), (1, ClaimChange.start <$> genStart style trie),
     (1, ClaimChange.swap <$> index), (1, ClaimChange.twice <$> index),
-    (1, ClaimChange.emptyValue <$> index)]
+    (1, ClaimChange.emptyValue <$> index), (1, pure .startBack), (1, pure .startPast)]
   let proof ← Gen.frequency [(9, pure NodeChange.none), (1, pure .clear),
     (1, NodeChange.drop <$> Gen.nat (.constant 0 9)), (1, pure .reverse),
     (1, NodeChange.twice <$> Gen.nat (.constant 0 9)), (1, pure .junk),
-    (2, Gen.element [.startOnly, .lastOnly])]
+    (2, Gen.element [.startOnly, .lastOnly]), (1, pure .otherTrie)]
   -- One case in ten is the whole trie with no node, which the root alone decides.
   Gen.frequency [(9, pure ⟨trie, start, count, claim, proof⟩),
     (1, pure ⟨trie, natKey 0, trie.length, claim, .clear⟩)]
@@ -206,6 +214,14 @@ def RangeCase.claimed (c : RangeCase) : RangeKey × List (RangeKey × ByteArray)
     let i := at_ index
     (c.start, entries.take (i + 1) ++ entries.drop i)
   | .emptyValue index => (c.start, entries.modify (at_ index) fun (key, _) => (key, .empty))
+  | .startBack =>
+    match (c.trie.filter fun (key, _) => keyNat key < keyNat c.start).getLast? with
+    | some (key, _) => (key, entries)
+    | none => (c.start, entries)
+  | .startPast =>
+    match entries.head? with
+    | some (key, _) => (natKey (keyNat key + 1), entries)
+    | none => (c.start, entries)
 
 /-- What a claim is worth against the trie: whether a key follows it, or none for a false claim.
 
@@ -239,7 +255,11 @@ A true claim holds the first keys from the start on, with the nodes of py-trie f
 
 The claim is then changed: an entry left out, changed or added, another start, no entry.
 
+The start is also moved back to the key before the range, or one past the first entry.
+
 The nodes are changed too: one left out or twice, another order, a stranger, one path only.
+
+Or they are the nodes of the same two paths in a trie of another root.
 
 Whatever was done, a claim that EthLib accepts is true, and its answer is the truth. -/
 def rangeProof (oracle : Oracle) : Property IO := propertyM do
@@ -265,6 +285,15 @@ def rangeProof (oracle : Oracle) : Property IO := propertyM do
       | .junk => ⟨#[0xc2, 0x20, 0x07]⟩ :: full
       | .startOnly => nodesOf startAnswer
       | .lastOnly => lastNodes
+      | .otherTrie => []
+    -- The nodes of the same two paths in the trie with the value of its first key changed.
+    let otherWords := (c.trie.modifyHead fun (key, value) => (key, value ++ ⟨#[1]⟩)).map pairWord
+    let nodes ← if c.proof != .otherTrie then pure nodes else do
+      let otherStart ← nodesOf <$> oracle.ask (["trieproof", hex start] ++ otherWords)
+      let otherLast ← match entries.getLast? with
+        | some (key, _) => nodesOf <$> oracle.ask (["trieproof", hex key] ++ otherWords)
+        | none => pure []
+      pure (otherStart ++ otherLast)
     annotate s!"claim: start {hex start} entries {showWrites entries}"
     annotate s!"nodes: {" ".intercalate (nodes.map hex)}"
     let truth := claimTruth c.trie start entries
@@ -289,6 +318,15 @@ def rangeProof (oracle : Oracle) : Property IO := propertyM do
     coverMin 13 "claim: true, and a part of the trie" (truth.isSome && entries.length < count)
     coverMin 4 "claim: true, with no entry in a trie with keys" (truth.isSome && entries.isEmpty &&
       count ≥ 1)
+    coverMin 3 "claim: true, one entry of several" (truth.isSome && entries.length = 1 &&
+      count ≥ 2)
+    coverMin 3 "claim: true, a part that ends at the last key of the trie" (truth == some false &&
+      !entries.isEmpty && entries.length < count)
+    coverMin 1 "the start moved back past a key of the trie" (c.claim matches .startBack &&
+      start.data != c.start.data)
+    coverMin 1 "the start moved past the first entry" (c.claim matches .startPast &&
+      !entries.isEmpty)
+    coverMin 1 "nodes of a trie of another root" (c.proof == .otherTrie && count ≥ 1)
     coverMin 9 "start: a key of the trie" (c.trie.any (·.1.data == start.data))
     coverMin 7 "start: below every key" (count ≥ 1 && c.trie.all (keyNat start < keyNat ·.1))
     coverMin 5 "start: above every key" (count ≥ 1 && c.trie.all (keyNat ·.1 < keyNat start))
