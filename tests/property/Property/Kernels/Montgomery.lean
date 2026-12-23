@@ -7,13 +7,13 @@ import EthLib.Cryptography.Bls.Fp
 import EthLib.Cryptography.Bls.Fr
 
 /-!
-# Montgomery arithmetic at every modulus
+# Montgomery arithmetic at the moduli of EthLib
 
-`Cryptography/Montgomery.lean` is written once for every odd modulus below `2 ^ (32 n)`.
+`Cryptography/Montgomery.lean` is written once for a modulus that brings its own product.
 
-EthLib uses it at two moduli: `Fr` and `Fp` of BLS12-381.
+The modulus also brings its sum and its difference, each with its law on the integers.
 
-Here the modulus is generated: any odd number of eight or of twelve limbs.
+EthLib has two such moduli: `Fr` and `Fp` of BLS12-381, on words of 64 bits.
 
 The answer is arithmetic on `Nat`.
 -/
@@ -22,72 +22,6 @@ open Hedgehog Support EthLib EthLib.Cryptography
 open EthLib.Cryptography.Montgomery (Words Limbs Modulus)
 
 namespace KernelsProperty.Mont
-
-/-- `-p⁻¹ mod 2 ^ 32` for an odd `p`, by Newton's iteration, which doubles the bits each step. -/
-def negInv32 (p : Nat) : Nat :=
-  let inverse := (List.range 5).foldl
-    (fun x _ => x * (2 ^ 32 + 2 - p * x % 2 ^ 32) % 2 ^ 32) 1
-  (2 ^ 32 - inverse) % 2 ^ 32
-
-/-- A candidate for the inverse of the integer of the limbs `a`, by the kind `p / 2 mod 3`.
-
-It is none, or the limbs themselves, which few elements accept, or the inverse found on `Nat`.
-
-`Montgomery.inv` keeps a candidate whose product with the element is one, and else runs Euclid. -/
-def candidate (n : Nat) [Words n] [Limbs n] (p : Nat) (a : Limbs.T n) : Option (Limbs.T n) :=
-  match p / 2 % 3 with
-  | 0 => none
-  | 1 => some a
-  | _ => some (Limbs.ofNat (modInv p (Limbs.val a)))
-
-/-- The Montgomery constants of an odd `p` below `2 ^ (32 n)`, computed on `Nat`.
-
-Each proof of the structure is a check at run time, so a wrong constant gives nothing. -/
-@[nospecialize, noinline]
-def mkModulus (n : Nat) [Words n] [Limbs n] (p : Nat) : Option (Modulus n) :=
-  let pLimbs : Limbs.T n := Limbs.ofNat p
-  let pinv := UInt64.ofNat (negInv32 p)
-  let r1 : Limbs.T n := Limbs.ofNat (2 ^ (32 * n) % p)
-  let r2 : Limbs.T n := Limbs.ofNat (2 ^ (32 * n) * 2 ^ (32 * n) % p)
-  if h1 : Limbs.val pLimbs = p then
-    if h2 : (p * pinv.toNat + 1) % 2 ^ 32 = 0 then
-      if h3 : Limbs.val r1 = 2 ^ (32 * n) % p then
-        if h4 : Limbs.val r2 = 2 ^ (32 * n) * 2 ^ (32 * n) % p then
-          some { p, pLimbs, pinv, r1, r2, pLimbs_spec := h1, pinv_spec := h2, r1_spec := h3,
-                 r2_spec := h4, invCandidate := candidate n p }
-        else none
-      else none
-    else none
-  else none
-
-/-- The moduli of the curves of Ethereum that fit eight limbs. -/
-def named8 : List Nat :=
-  [Secp256k1.Fp.modulus, Secp256k1.Fn.modulus, Secp256r1.Fp.modulus, Secp256r1.Fn.modulus,
-    AltBn128.Fp.modulus, AltBn128.Fr.modulus, Bls.Fr.modulus, 2 ^ 255 - 19, 2 ^ 256 - 189]
-
-/-- Moduli of twelve limbs: `Fp` of BLS12-381, the field and the order of P-384, and others. -/
-def named12 : List Nat :=
-  [Bls.Fp.modulus, 2 ^ 384 - 2 ^ 128 - 2 ^ 96 + 2 ^ 32 - 1,
-    2 ^ 384 - 0x389cb27e0bc8d220a7e5f24db74f58851313e695333ad68d,
-    2 ^ 384 - 317, 2 ^ 383 - 187, 2 ^ 383 + 1]
-
-/-- An odd modulus below `R = 2 ^ (32 n)`.
-
-It is a named one, one just below `R`, one on either side of `R / 2`, a tiny one, or any. -/
-def genModulus (n : Nat) (named : List Nat) : Gen Nat :=
-  let R := 2 ^ (32 * n)
-  let odd (x : Nat) := if x % R % 2 = 0 then x % R + 1 else x % R
-  -- A distance from an edge that keeps the modulus on its side of `R / 2`, also for one limb.
-  let near := Gen.nat (.exponential 0 (min (2 ^ 40) (R / 4 - 1)))
-  Gen.frequency [
-    (4, Gen.element named),
-    (2, (fun d => R - 1 - 2 * d) <$> near),
-    (2, (fun d => R / 2 + 1 + 2 * d) <$> near),
-    (2, (fun d => R / 2 - 1 - 2 * d) <$> near),
-    (2, (fun k => 2 * k + 1) <$> Gen.nat (.exponential 0 (R / 2 - 1))),
-    (2, odd <$> genLimbs n),
-    (1, (fun k => 2 * k + 1) <$> Gen.nat (.linear 0 50)),
-    (3, (fun k => 2 * k + 1) <$> Gen.nat (.constant 0 (R / 2 - 1)))]
 
 /-- The model: the modulus and the integer below it that the accumulator stands for. -/
 structure Field where
@@ -120,21 +54,15 @@ def form (n p x : Nat) : Nat := x % p * (2 ^ (32 * n) % p) % p
 /-- The integer whose Montgomery form is `f mod p`. -/
 def ofForm (n p f : Nat) : Nat := f % p * modInv p (2 ^ (32 * n) % p) % p
 
-/-- What the rows of the CIOS product do on two forms.
+/-- Whether the final subtraction of the Montgomery product of two forms fires.
 
-The first answer is whether the state after the last row is `p` or more.
+The rows add `m p` with `m = a b (-p⁻¹) mod R`, and end at `(a b + m p) / R`.
 
-The final subtraction then fires.
-
-The second is whether the state after some row is `R` or more, so that a word lies above it. -/
-def ciosBranches (n p a b : Nat) : Bool × Bool :=
+The subtraction fires when that is `p` or more, whatever the width of a word. -/
+def finalSubtraction (n p a b : Nat) : Bool :=
   let R := 2 ^ (32 * n)
-  let (t, above) := (List.range n).foldl (fun (t, above) i =>
-    let s := t + a * (b / 2 ^ (32 * i) % 2 ^ 32)
-    let m := s % 2 ^ 32 * negInv32 p % 2 ^ 32
-    let t := (s + m * p) / 2 ^ 32
-    (t, above || t ≥ R)) (0, false)
-  (t ≥ p, above)
+  let m := a * b % R * ((R - modInv R (p % R)) % R) % R
+  (a * b + m * p) / R ≥ p
 
 /-- A form `b` for which the product with the form `a` ends at `p` or more, if one is found.
 
@@ -155,7 +83,7 @@ def firingForm (n p a start : Nat) : Option Nat :=
   (List.range 96).findSome? fun i =>
     let d := start + i
     let b := (R' + R' - 1 - d % R') % R' * unit % R'
-    if b < p && (ciosBranches n p a b).1 then some b else none
+    if b < p && finalSubtraction n p a b then some b else none
 
 /-- An operand: by its integer, or by its Montgomery form, which is what the limbs hold.
 
@@ -226,19 +154,14 @@ def machine (n : Nat) [Words n] [Limbs n] (genP : Gen Nat) (pick : Nat → Optio
     let p := before.p
     let R := 2 ^ (32 * n)
     let mine := form n p before.acc
-    classify "2 p > R" (2 * p > R)
-    classify "p is prime" (probablyPrime p)
     let next : Montgomery M ← match t with
       | .mul y => do
-        let (fired, above) := ciosBranches n p mine (form n p y)
+        let fired := finalSubtraction n p mine (form n p y)
         classify "mul: the final subtraction fired" fired
         classify "mul: the final subtraction did not fire" (!fired)
-        classify "mul: a row left a word above the limbs" above
         pure (x * Montgomery.ofNat y)
       | .sqr => do
-        let (fired, above) := ciosBranches n p mine mine
-        classify "sqr: the final subtraction fired" fired
-        classify "sqr: a row left a word above the limbs" above
+        classify "sqr: the final subtraction fired" (finalSubtraction n p mine mine)
         (Montgomery.pow x 2).toNat === (x * x).toNat
         pure (x * x)
       | .add y => do
@@ -289,26 +212,22 @@ def machine (n : Nat) [Words n] [Limbs n] (genP : Gen Nat) (pick : Nat → Optio
     Limbs.val sut.x.limbs === form n s.p s.acc
     ensure ((sut.x == Montgomery.ofNat s.acc)) "the form is not the form of the integer"
 
-/-- Minimum shares of the rare branches of a machine, for runs of 500 sequences or more.
-
-A word above the limbs needs `2 p > R`, so only a wide modulus is asked for it. -/
-def covered (cases : Nat) (wide : Bool) (p : Property IO) : Property IO :=
-  withMinimums cases ([
+/-- Minimum shares of the rare branches of a machine, for runs of 500 sequences or more. -/
+def covered (cases : Nat) (p : Property IO) : Property IO :=
+  withMinimums cases [
     (15, "mul: the final subtraction fired"), (20, "mul: the final subtraction did not fire"),
     (15, "add: the sum of the forms is p or more"), (2, "add: the sum of the forms is exactly p"),
-    (20, "sub: the difference of the forms borrows")] ++
-    (if wide then [(5, "mul: a row left a word above the limbs")] else [])) p
+    (20, "sub: the difference of the forms borrows")] p
 
 /-- Bytes at an offset read as the number of the `4 n` bytes from there, below `p` only.
 
 Bytes past the end read as zero. -/
 @[nospecialize, noinline]
-def bytes (n : Nat) [Words n] [Limbs n] (genP : Gen Nat) : Property IO := pureIO do
-  let p ← forAll genP
+def bytes (n : Nat) [Words n] [Limbs n] (M : Modulus n) : Property IO := pureIO do
+  let p := M.p
   let a ← forAll (Gen.frequency [(3, genAround p (2 ^ (32 * n))), (2, genNear p (32 * n))])
   let (before, cut) ← forAll (Gen.zip (Gen.nat (.linear 0 5)) (Gen.frequency [
     (2, pure (4 * n)), (1, Gen.nat (.constant 0 (4 * n + 2)))]))
-  let some M := mkModulus n p | failWith "no Montgomery constants"
   let bytes := (ByteArray.mk (Array.replicate before 0xff) ++ beBytes (4 * n) a).extract 0
     (before + cut)
   let value := beNat (bytes.extract before (before + 4 * n)) * 256 ^ (4 * n - min cut (4 * n))
@@ -318,29 +237,5 @@ def bytes (n : Nat) [Words n] [Limbs n] (genP : Gen Nat) : Property IO := pureIO
   classify "the bytes end early" (cut < 4 * n)
   let read : Option (Montgomery M) := Montgomery.ofBytesBE bytes before
   read.map (·.toNat) === (if value < p then some value else none)
-
-/-- The words of `n` limbs, for an `n` known at run time. -/
-@[instance_reducible] def wordsOf : (n : Nat) → Words n
-  | 0 => inferInstance
-  | n + 1 => @Montgomery.instWordsSucc n (wordsOf n)
-
-/-- The CIOS product on words of any count from 1 to 16 is `a b R⁻¹ mod p`, for `a < p`. -/
-def wordsProduct : Property IO := pureIO do
-  let n ← forAll (Gen.nat (.constant 1 16))
-  let R := 2 ^ (32 * n)
-  let p ← forAll (genModulus n [R - 1, R / 2 + 1, R / 2 - 1, 1, 3])
-  let a ← forAll ((· % p) <$> genNear p (32 * n))
-  let b ← forAll (Gen.frequency [(2, genNear p (32 * n)), (1, (fun (d, other) =>
-    (firingForm n p a d).getD other) <$> Gen.zip (Gen.nat (.constant 0 200)) (genNear p (32 * n)))])
-  have : Words n := wordsOf n
-  let digits (x : Nat) : Nat → UInt64 := Montgomery.Limbs.digit x
-  let out : Words.W n := Montgomery.mulWords (n := n) (digits p) (UInt64.ofNat (negInv32 p))
-    (digits a) (digits b) id
-  let (fired, above) := ciosBranches n p a b
-  classify "the final subtraction fired" fired
-  classify "a row left a word above the limbs" above
-  classify "b is p or more" (b ≥ p)
-  label s!"{n} limbs"
-  Montgomery.num n (Words.word out) 0 === a * b % p * modInv p (R % p) % p
 
 end KernelsProperty.Mont
