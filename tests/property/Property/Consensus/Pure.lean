@@ -77,7 +77,7 @@ def committee (oracle : Oracle) : Property IO := propertyM do
 
 /-- Fork epochs: mostly in order, each fork at or after the one before, sometimes not. -/
 def genForkEpochs : Gen (List Nat) := do
-  let steps ← Gen.list (.singleton 8) (Gen.frequency [(3, pure 0), (4, Gen.nat (.linear 0 50)),
+  let steps ← Gen.list (.singleton 7) (Gen.frequency [(3, pure 0), (4, Gen.nat (.linear 0 50)),
     (1, pure (2 ^ 64 - 1))])
   let ordered := (steps.foldl (fun (acc : List Nat × Nat) step =>
     let next := min (acc.2 + step) (2 ^ 64 - 1)
@@ -96,7 +96,7 @@ def scheduleConfig (epochs : List Nat) (blobs : List (Nat × Nat)) : Consensus.C
   { Consensus.Config.mainnet with
     ALTAIR_FORK_EPOCH := at_ 0, BELLATRIX_FORK_EPOCH := at_ 1, CAPELLA_FORK_EPOCH := at_ 2,
     DENEB_FORK_EPOCH := at_ 3, ELECTRA_FORK_EPOCH := at_ 4, FULU_FORK_EPOCH := at_ 5,
-    GLOAS_FORK_EPOCH := at_ 6, HEZE_FORK_EPOCH := at_ 7,
+    GLOAS_FORK_EPOCH := at_ 6,
     BLOB_SCHEDULE := blobs.map fun (epoch, limit) => ⟨UInt64.ofNat epoch, UInt64.ofNat limit⟩ }
 
 /-- At an epoch, the fork version, the blob parameters and the fork digest match consensus-specs.

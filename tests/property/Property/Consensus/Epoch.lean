@@ -34,8 +34,7 @@ def steps : List Step := [
   ⟨"process_registry_updates", allForks, fun _ s =>
     .ofState (processRegistryUpdates Config.minimal s)⟩,
   ⟨"process_slashings", allForks, fun _ s => .ofState (processSlashings s)⟩,
-  ⟨"process_eth1_data_reset", forksBefore .hegota, fun fork s =>
-    if h : fork < .hegota then .ofState (processEth1DataReset h s) else .absent⟩,
+  ⟨"process_eth1_data_reset", allForks, fun _ s => .ofState (processEth1DataReset s)⟩,
   ⟨"process_pending_deposits", forksFrom .pectra, fun fork s =>
     if h : .pectra ≤ fork then .ofState (processPendingDeposits Config.minimal checks s h)
     else .absent⟩,
