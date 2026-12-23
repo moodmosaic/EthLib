@@ -144,10 +144,10 @@ def genRequestList (repeated : Bool := false) : Gen (List ByteArray) := do
 A list out of order, with a type twice, an unknown type or an entry without data is refused.
 
 From Gloas EthLib also refuses a list of requests past its limit, as the reference does here.
-Heze is left out because EthLib leaves EIP-8483 out of it until upstream #2011 is decided.
 
-The pinned release v1.7.0-beta.6 has the same limits (finding 6 of
-`findings/protocols.md`), so both sides refuse.
+The pinned release v1.7.0 has the same limits, so both sides refuse.
+
+Finding 6 of `findings/protocols.md` has the history.
 
 Its entries repeat one byte: thousands of random bytes shrank for a quarter of an hour. -/
 def requestsDecode (oracle : Oracle) : Property IO := propertyM do

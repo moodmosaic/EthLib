@@ -54,7 +54,7 @@ def proofOf (word : String) : Cryptography.Bls.BLSSignature :=
 def genMember (shape : Shape) : Gen String :=
   num (Gen.frequency [(8, Gen.nat (.linear 0 (max shape.crowd 24))), (1, genIndex)])
 
-/-- The duties of a validator, and the committees that Gloas and Heze add. -/
+/-- The duties of a validator, and the committees that Gloas adds. -/
 def duties (world : World) (checks : SignatureChecks) : List (Call world.preset) :=
   let shape := world.shape
   let config := world.config
@@ -68,7 +68,7 @@ def duties (world : World) (checks : SignatureChecks) : List (Call world.preset)
       match f with
       | [epoch, validator] =>
         .ofValue (fun found => match found with
-          | some (committee, index, slot) =>
+          | some ⟨committee, index, slot⟩ =>
             s!"[{showNumbers committee.toList},{index.toNat},{slot.toNat}]"
           | none => "None") (getCommitteeAssignment s epoch validator)
       | _ => badArity,
@@ -156,8 +156,8 @@ def duties (world : World) (checks : SignatureChecks) : List (Call world.preset)
 Two forks may start at one epoch, and a fork may start before the one it follows. -/
 def genForkingWorld : Gen World := do
   let presetKey ← Gen.element ["minimal", oddTime, tiny, oddLimits]
-  let epochs ← genFields (["ALTAIR", "BELLATRIX", "CAPELLA", "DENEB", "ELECTRA", "FULU", "GLOAS",
-    "HEZE"].map fun name =>
+  let epochs ← genFields (["ALTAIR", "BELLATRIX", "CAPELLA", "DENEB", "ELECTRA", "FULU",
+    "GLOAS"].map fun name =>
       genConfigPair s!"{name}_FORK_EPOCH" (Gen.frequency [(8, Gen.nat (.constant 0 3)),
         (1, pure (2 ^ 64 - 1))]))
   pure (World.ofKeys presetKey (";".intercalate epochs))

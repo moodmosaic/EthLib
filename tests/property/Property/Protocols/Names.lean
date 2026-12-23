@@ -188,8 +188,6 @@ def setConfig (config : Config) (name : String) (value : Nat) : Config :=
   | "FULU_FORK_EPOCH" => { config with FULU_FORK_EPOCH := v }
   | "GLOAS_FORK_VERSION" => { config with GLOAS_FORK_VERSION := versionOf value }
   | "GLOAS_FORK_EPOCH" => { config with GLOAS_FORK_EPOCH := v }
-  | "HEZE_FORK_VERSION" => { config with HEZE_FORK_VERSION := versionOf value }
-  | "HEZE_FORK_EPOCH" => { config with HEZE_FORK_EPOCH := v }
   | "SLOT_DURATION_MS" => { config with SLOT_DURATION_MS := v }
   | "SECONDS_PER_ETH1_BLOCK" => { config with SECONDS_PER_ETH1_BLOCK := v }
   | "MIN_VALIDATOR_WITHDRAWABILITY_DELAY" =>
