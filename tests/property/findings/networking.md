@@ -66,6 +66,13 @@ Two inputs are refused by EthLib and read by the Rust `snap` crate; both are OPE
 | reqresp: a response stream reads as the consensus layer says | `ReqResp.readResponseStream`, `readSuccessChunk`, `readPayload` | reader written from the specification, with the bounds of each context | 1000 | pass |
 | reqresp: each side reads the response of the other | `ReqResp.encodeResponseChunk`, `encodeResponseChunkUncompressed`, `readResponseStream` | the same reader and a writer, both over cramjam | 1000 | pass |
 | reqresp: a request is taken or answered in error | `ReqResp.handleRequest` | the steps of the responder, transcribed | 1000 | pass |
+| multiaddr: a text reads as the grammar and the protocol table say | `Multiaddr.fromText`, `toText`, `encode`, `parsePort`, `parseIpv4`, `parseIpv6Bytes` | model written from the multiaddr and addressing texts, over `ipaddress`; py-multiaddr 0.3.1 | 1000 | pass |
+| multiaddr: bytes read as the grammar and the protocol table say | `Multiaddr.decode`, `toText`, `encode`, `peerIdOfMultihash` | the same | 1000 | pass |
+| multibase: a text reads as the table says | `Multibase.decode`, `Base32.decodeList`, `BaseX.decodeList` | reader written from `multibase.csv`, RFC 4648 and `Base36.md`; py-multibase 2.1.0 | 1000 | pass |
+| multibase: each base writes the text of the references | `Multibase.encode`, `encodeData`, `BaseX.encodeList` | the same | 1000 | pass |
+| base58: bytes and text against an independent codec | `Base58.encode`, `Base58.decode` | a codec over Python integers; `base58` 2.2.0 | 1000 | pass |
+| peer id: a text names the multihash that peer-ids says | `Libp2p.multihashOfText`, `multihashOfCidText`, `isPeerIdMultihash` | reader written from `peer-ids.md`; py-multiaddr | 1000 | pass |
+| peer id: both texts are written as the references write them | `Libp2p.peerIdText`, `peerIdCidText`, `decodePeerIdText` | the same reader; py-cid 0.6.0 | 200 | pass |
 | forkid: the identifier of a head | `Devp2p.Schedule.forkId` | EIP-2124 and EIP-6122 over `zlib.crc32` | 1000 | pass |
 | forkid: mainnet's identifiers | `Devp2p.Schedule.mainnet`, `ChainConfig.mainnet` | the tables of the EIPs | 1000 | pass |
 | forkid: the validation of a remote identifier | `Devp2p.Schedule.validatePeerForkId` | the rules of EIP-2124, as geth's filter | 1000 | pass |
@@ -166,6 +173,57 @@ The third draws a request as the payload property does, and also a few bytes wit
 At 30,000 cases the three properties pass, in 50 seconds for the five properties named `reqresp`.
 With them the driver has 62 properties that pass and six that fail by design.
 
+### Multiaddrs, multibase and the texts of a peer ID
+
+Upstream added the two texts of a peer ID in #6565, with base58, base36 and multibase, and multiaddrs in #6599.
+Seven properties compare them with `oracle/networking_multiaddr.py`.
+
+The reference is a model written from the texts that EthLib cites, at the commits it cites: the multiaddr grammar and `protocols.csv`, `multibase.csv` and `Base36.md`, the sections on text of `peer-ids.md`, addressing, RFC 4648 and the unsigned varint.
+It reads addresses with Python's `ipaddress`, base32 with `base64`, and base58 and base36 as one Python integer.
+Beside each answer it says what a library makes of the same input: py-multiaddr 0.3.1, py-multibase 2.1.0, `base58` 2.2.0 or py-cid 0.6.0.
+A property fails when a library reads another value than the model, and it tallies the inputs that only one of the two reads.
+
+A multiaddr in text is the address of a consensus node in half of the cases: an IP address, a TCP port or QUIC over a UDP port, and a peer ID.
+In the others it is one to four components of any kind.
+An IPv4 address is dotted decimal with bytes where the count of digits changes, or one of sixteen texts that are none.
+An IPv6 address is eight groups in any spelling of RFC 4291: padded or not, either case, `::` for a run of zeros or a part of one, the last two groups in dotted decimal, and the prefixes that embed an IPv4 address.
+A port is below 2^16, at it and past it, or a text with a sign, a leading zero, a space, or digits outside ASCII.
+Names of the table that EthLib does not read, names with no value, and an empty field stand where a component should.
+The text loses its first slash or gains one, ends in a slash or a space, and has one character replaced, removed or added.
+
+A multiaddr in binary is one to five components, or none, each of the six protocols with a value of the right size, cut at the end now and then.
+The size of a peer ID is right, wrong by one, not a minimal varint, or 2^63 - 1.
+A code is also one that EthLib does not read (`dns4`, `quic`), or no minimal varint.
+
+A multihash is one that a peer ID can be in three cases of five: the identity of 0 to 42 bytes, with 36 and 37 for the keys of Ed25519 and secp256k1, or a SHA-256 digest.
+The others are an identity of 43 or 44 bytes, a SHA-256 digest of 0, 31 or 33 bytes, SHA-1 and SHA-512, a size that is wrong or not minimal, and a few bytes.
+Its text is the legacy one, or a CID in one of the seven bases, in the case of the base or another, with a version, a multicodec or a prefix that may be wrong.
+A text is also padded to 127, 128, 129 and 200 characters.
+
+The comparison is of the bytes and the canonical text of an input that is read, and of the part at fault of one that is refused.
+For a multiaddr the parts are those of `MultiaddrError`, and for a peer ID the prefix, the digits, the varints of the CID, its version, its multicodec, the layout of the multihash, and whether a peer ID can be it.
+A multiaddr that is read is also written and read again in both forms.
+
+The model makes these choices where the texts leave one, each as EthLib documents its own:
+
+- One text for each port: decimal, with no sign and no leading zero.
+  Addressing says only that a port is a 16-bit unsigned integer.
+- No field after the last value: `/tcp/80/` is refused, since the grammar `(/<name>/<value>)+` has no trailing slash.
+- Base32 without padding must have unused bits of zero, which RFC 4648 section 3.5 lets a decoder require.
+- A peer ID is the identity multihash of at most 42 bytes or a SHA-256 digest of 32 bytes.
+  The text says how to compute a peer ID, not which multihashes to read as one.
+- Six protocols and seven bases, EthLib's own scope.
+  Base64 (`m`, `u`, `U`), final in the table, is refused as unsupported, so a peer ID as a CID in base64 is not read.
+
+py-multiaddr reads what the model and EthLib refuse in one text in five: the empty text and no bytes, a text without its first slash or with an empty field, a port as `+80`, `080` or with digits outside ASCII, the other protocols of the table, varints that are not minimal, and as a peer ID any multihash of the two functions and any CID.
+It keeps a CID whole as the value of `p2p`, where addressing keeps the multihash, and it writes `::102:304` as `::1.2.3.4`; the model reads its text back and counts both as the same value.
+It refuses two things that are read here: a CID in base36 of mixed case, and the CID of the identity multihash of no bytes.
+py-multibase reads base32 of any length and with unused bits set, and the character U+0000 as a prefix, which the table reserves; it refuses base36 in a case other than the one of its prefix.
+`base58` reads a text with white space after it.
+
+At 30,000 cases the seven properties pass, in 39 seconds.
+With them the driver has 69 properties that pass and six that fail by design.
+
 ## The properties of the response stream were checked with faults
 
 Each fault was seeded in EthLib in place, the driver was built and run at 300 cases with `HEDGEHOG_ONLY=reqresp`, and the file was restored.
@@ -180,6 +238,25 @@ A run with a fault must fail, which says that a property reads that rule.
 | `encodeResponseChunk` leaves the context bytes out | each side reads the other, after 38 cases | a success with the context `a1a1a1a1`: the reference `invalid context` |
 
 The other properties named `reqresp` passed in each of those runs.
+
+## The properties of addresses and peer IDs were checked with faults
+
+Each fault was seeded as above, and the driver was run at 300 cases with `HEDGEHOG_ONLY` set to `multiaddr`, `multibase`, `base58` or `peer id`.
+
+| Fault | The property that failed | The shrunk case |
+| --- | --- | --- |
+| `parsePort` reads a port up to 2^16 | a multiaddr in text, after 30 cases | `/ip4/0.0.0.0/tcp/65536/p2p/11`: EthLib the port 0, the reference `error port` |
+| `fromText` skips the empty fields | a multiaddr in text, after 22 cases | `//ip4/0.0.0.0/tcp/0`: EthLib reads it, the reference `error name` |
+| `decode` reads no bytes as no components | a multiaddr in binary, after 22 cases | no bytes: the reference `error empty` |
+| `readValue` takes any bytes as a peer ID | a multiaddr in binary, after 6 cases | `a5 03 2d 00 2b` and 43 bytes, an identity past 42 bytes: the reference `error peerid` |
+| `Base32.decodeGroup` reads unused bits that are not zero | a multibase text, after 48 cases | `baf`: EthLib `01`, the reference `error digits` |
+| `BaseX.encodeList` writes no digit for a leading zero byte | each base writes, after 13 cases | the byte `00` in base36: EthLib `k`, the reference `k0` |
+| `Base58.decodeDigit` reads `I` as 16 | base58, after 13 cases | `I`: EthLib `10`, the reference `error digits` |
+| `isPeerIdMultihash` takes an identity of 43 bytes | a peer ID text, after 1 case | the legacy text of an identity of 43 zero bytes: the reference `error peerid` |
+| `multihashOfCidText` does not check the multicodec | a peer ID text, after 28 cases | `f01700000`, the multicodec `dag-pb`: EthLib `0000`, the reference `error codec` |
+| `peerIdCidText` writes base32 in uppercase | both texts are written, after 1 case | the multihash `0000`: EthLib `BAFZAAAA`, the reference `bafzaaaa` |
+
+In each run the other properties named in `HEDGEHOG_ONLY` passed.
 
 ## Findings
 
@@ -288,6 +365,7 @@ This list is of the first round, and the decoders driver has since taken most of
 
 - The extensions of gossipsub v1.3 and the partial messages in the router (#6562, #6645): no command sends an Extensions control message, a partial subscription or a partial message.
   So `extensionsAfterFirst`, `unrequestedPartial`, `partialDelivery`, `publishPartial` and the partial forwarding never run here.
+- `Enr.multiaddrs`, the multiaddrs of a node record, and the Python side of the multiaddrs and of the peer ID texts.
 - `Quic/Frame.lean` and the decoder of `Quic/Packet.lean`: only `Packet.encode` runs, inside the protection property; aioquic's `pull_quic_header` and frame readers are the reference to use next.
 - `Quic/Tls/*` and `Libp2p/Tls.lean` (about 2,000 lines): no property; they need a TLS 1.3 reference driven message by message.
 - `Quic.Protection.retryTag` and the reserved-bit and length checks of `unprotect` beyond one changed byte.

@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import networking_codecs  # noqa: E402
 import networking_crypto  # noqa: E402
+import networking_multiaddr  # noqa: E402
 import networking_reqresp  # noqa: E402
 import networking_snappy  # noqa: E402
 import networking_wire  # noqa: E402
@@ -21,6 +22,7 @@ for module in (
     networking_snappy,
     networking_codecs,
     networking_crypto,
+    networking_multiaddr,
     networking_reqresp,
     networking_wire,
 ):
