@@ -67,6 +67,19 @@ def hexof(value):
     return bytes(value.encode_bytes()).hex() or "-"
 
 
+def grow(values, value):
+    """Add a value to a list, even past the limit of its type.
+
+    The list refuses a value past its limit, and its elements take one all the same.
+    """
+    values.data.append(value)
+
+
+def reread(value):
+    """The value as a node reads it from its bytes, where a list past its limit is refused."""
+    return type(value).decode_bytes(bytes(value.encode_bytes()))
+
+
 def signed(spec, keys, message, domain, ok):
     """A signature of the keys over a message under a domain, or a wrong one."""
     if not ok:
@@ -702,7 +715,9 @@ def gloas_block(spec, fork, state, f):
         payload_attestation(spec, state, parent_root, seed + i, attestation_kind)
         for i in range(attestations)
     ]
-    body.payload_attestations = [a for a in made if a is not None]
+    for made_one in made:
+        if made_one is not None:
+            grow(body.payload_attestations, made_one)
     return spec.BeaconBlock(
         slot=(int(state.slot) + slot_delta) % 2**64,
         proposer_index=(proposer + proposer_delta) % 2**64,
@@ -809,6 +824,8 @@ def prepare(spec, fork, state, call, words):
         if call == "process_attestation" and since(fork, "gloas"):
             parent = numbers(words[1])[0]
             return hexof(operation), lambda: function(state, operation, parent)
+        if call == "process_block":
+            return hexof(operation), lambda: function(state, reread(operation))
         return hexof(operation), lambda: function(state, operation)
     if call == "process_attester_slashing":
         operation = attester_slashing(spec, fork, state, words)
