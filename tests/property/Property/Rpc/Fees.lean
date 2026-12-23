@@ -101,7 +101,7 @@ def FeeView.config (v : FeeView) : ChainConfig where
   chainId := 1
   depositContractAddress := addressOf 0xde 0x90
   activations := v.activations
-  blobSchedules := v.schedules.map fun (a, numbers) => (none, a, scheduleOf numbers)
+  blobSchedules := v.schedules.map fun (a, numbers) => ⟨none, a, scheduleOf numbers⟩
 
 /-- The words of the view in a command of the oracle. -/
 def FeeView.words (v : FeeView) : List String :=
@@ -198,7 +198,7 @@ def genFeeView : Gen FeeView := do
       let numbers ← Gen.element [(1, 2, 1000000), (6, 9, 5007716), (2, 2, 3338477)]
       pure [(Activation.time (timeAt i), numbers)])]
   let config : ChainConfig := ⟨1, addressOf 0xde 0x90, activations,
-    schedules.map fun (a, numbers) => (none, a, scheduleOf numbers)⟩
+    schedules.map fun (a, numbers) => ⟨none, a, scheduleOf numbers⟩⟩
   let blocks ← genFeeBlocks config start number time gaps
   let pending ← Gen.frequency [(2, pure none),
     (1, some <$> genFeeBlock config start (number + count) (timeAt count))]

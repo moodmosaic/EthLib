@@ -105,7 +105,8 @@ instance : Repr PreAccount where
 def preState (accounts : List PreAccount) : State.State :=
   accounts.foldl (init := ⟨∅, ∅, ∅⟩) fun state a =>
     let codeHash := Cryptography.Hash.Keccak.keccak256 a.code
-    { accounts := state.accounts.insert a.address ⟨a.nonce, BitVec.ofNat 256 a.balance, codeHash⟩
+    { accounts := state.accounts.insert a.address
+        ⟨.ofNat a.nonce, BitVec.ofNat 256 a.balance, codeHash⟩
       storage := state.storage.insert a.address
         (a.storage.foldl (init := ∅) fun m (k, v) => m.insert (word32 k) (BitVec.ofNat 256 v))
       code := state.code.insert codeHash a.code }
@@ -178,8 +179,10 @@ def recordOf (fork : Fork) (header : Header fork) (state : State.State)
     (transactions : List Transaction) (receipts : List (UInt8 × Receipt fork)) :
     Except String BlockRecord := do
   let hash ← header.hash.mapError fun e => s!"a header has no hash: {reprStr e}"
-  pure { fork, block := ⟨header, transactions, [], fun _ => []⟩, hash, state, receipts
-         logs := receipts.flatMap (·.2.logs) }
+  -- The generators write the type bytes 0 to 4 only, so no byte falls back to the legacy type.
+  let typed := receipts.map fun (type, receipt) => ((TxType.ofByte? type).getD .legacy, receipt)
+  pure { fork, block := ⟨header, transactions, [], fun _ => []⟩, hash, postState := state
+         receipts := typed, logs := receipts.flatMap (·.2.logs) }
 
 /-- A view of some canonical blocks, or none for no block. -/
 def viewOf (config : ChainConfig) (canonical : List BlockRecord)
