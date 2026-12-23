@@ -360,7 +360,7 @@ def large (oracle : Oracle) : Property IO := propertyM do
         let hello : Hello := ⟨5, .empty, [eth], 0, Vector.replicate 64 1⟩
         let phase : Phase := .active hello hello snappy [(eth, 0x10)]
         match receiveFrame (fun _ => 17) hello phase ((⟨#[0x11]⟩ : ByteArray) ++ data) with
-        | .ok (_, some (.capability c relative got), _) =>
+        | .ok ⟨_, some (.capability c relative got), _⟩ =>
           ensure (size ≤ 2 ^ 24) s!"{case}: a message of more than 16 MiB passes"
           ensure (c == eth && relative == 1 && got.size == size) s!"{case}: another message"
         | .ok _ => failWith s!"{case}: the frame carries no message of a capability"
@@ -442,7 +442,7 @@ def deliver (oracle : Oracle) (s : Session) (frame : ByteArray) : TestT IO Sessi
     match s.model with
     | .closed reason after => pure { s with model := .closed reason (after + 1) }
     | _ => pure s
-  | .ok (next, event, actions) =>
+  | .ok ⟨next, event, actions⟩ =>
     let got := match event with
       | some (.p2p m) => describe m
       | some (.capability c relative data) => s!"cap|{capText c}/{relative}|{hex data}"
