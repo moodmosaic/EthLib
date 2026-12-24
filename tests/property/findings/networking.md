@@ -53,6 +53,8 @@ Two inputs are refused by EthLib and read by the Rust `snap` crate; both are OPE
 | discv5: the handshake packet and its keys | `initiateHandshake`, `sealHandshake`, `openHandshake`, `deriveKeys`, `idSign`, `ecdh` | the same, with HKDF and libsecp256k1 | 200 | pass |
 | discv5: a changed ID signature | `Discv5.idVerify` | libsecp256k1 | 200 | pass |
 | discv5: a message with one thing changed | `Discv5.Message.decode`, `encode` | `discv5-wire.md` with `rlp` | 1000 | pass |
+| discv5: two nodes on a network that loses and damages packets (`StateMachine`) | `Discv5.sendRequest`, `receivePacket` and what they call in `Node.lean` | invariants from §Sessions of `discv5-theory.md` and the handshake packet of `discv5-wire.md` | 20000 sequences of up to 40 steps | pass |
+| discv5: the answer to a FINDNODE, whole and cut into NODES messages | `Table.insert`, `Table.evict`, `findnodeResult`, `nodesMatch`, `splitNodes`, `acceptNodes` | a model from `discv5-wire.md`, and the message reader of the reference | 20000 | pass |
 | rlpx: ECIES | `Rlpx.Ecies.encrypt`, `decrypt` | `rlpx.md` with `cryptography` and libsecp256k1 | 200 | pass |
 | rlpx: the reference reads auth | `Rlpx.makeAuth`, `readAuth` | the same | 200 | pass |
 | rlpx: the frames of one side | `Rlpx.deriveSecrets`, `writeFrame` | `rlpx.md`, "Framing" and "MAC" | 1000 | pass |
@@ -141,6 +143,15 @@ The branch was rebased onto upstream master `3f288b7a4`, and these statements ch
 
 `networking-property` exits 0 at 100 cases on this tree, with the five findings failing as designed.
 
+### What follows upstream master of 2026-12-24
+
+No property was removed, and none changed.
+The branch was rebased onto upstream master `31d8be662`, 59 commits on.
+The record of a discv5 handshake changed (#7229, #7230), and the node table, the answer to a FINDNODE and its cut into NODES messages are new (#7253, #7256, #7258).
+`Discv5/Node.lean` had no property; the section on the discv5 node has the two that this day adds.
+
+`networking-property` exits 0 at 100 cases on this tree, with 71 properties that pass and the six findings failing as designed.
+
 ### The response stream and the request of a responder
 
 Upstream added the reader of a response stream and the handler of a request in #6559.
@@ -224,6 +235,55 @@ py-multibase reads base32 of any length and with unused bits set, and the charac
 At 30,000 cases the seven properties pass, in 39 seconds.
 With them the driver has 69 properties that pass and six that fail by design.
 
+### The discv5 node, its table and its FINDNODE answers
+
+`Property/Networking/Discovery.lean` has two properties.
+
+The first is a `StateMachine` of two nodes of `Node.lean` and of the packets on their way.
+A run draws for each node a key, a sequence number, whether it holds the other's key, and the number that it holds of the other's record.
+It also draws the record that the node sends: its own, the signed record of another key, or its own with one bit of the signature changed.
+A step sends a request, lets a packet arrive (once, again, or with one bit changed) or loses it, lets time pass, or empties what a node keeps.
+A step may also bring bytes of no node, or a WHOAREYOU that mirrors the nonce of no request.
+One step more, `settle`, drops the packets on their way, waits out the handshake timeout, sends one small request and lets every packet arrive.
+The steps ask for this:
+
+- No packet is over 1280 bytes, and the other node reads the header of each packet that answers a whole one.
+- No key seals two packets under one nonce.
+  In half of the runs every nonce ends in the same 8 bytes, as from a source of random bytes that fails, so only the counter of a session keeps them apart.
+- A handshake packet has the record of its sender when the `enr-seq` of the challenge is zero or below the sender's number, and none when the two numbers match.
+  Above the sender's number, step 3 of the theory and the wire text differ, and both are taken.
+- A message or a handshake with one bit changed changes no session, meets no request, and gets at most a WHOAREYOU back.
+  A WHOAREYOU is not authenticated, so a changed one is held to the rule of the record alone.
+- Bytes of no node, and a WHOAREYOU for no request, change nothing and get nothing back.
+- After `settle` the request is answered, and the two nodes hold one session, each on its side: the one that both held, or the one of a single handshake.
+  A handshake whose record does not verify is not answered, even by a node that holds the sender's key (#7230).
+  Then a request of either node takes two packets, and no challenge.
+
+The second property builds the table of a node that sees some of 39 others, up to 140 times, each with a signed record.
+A full bucket drops its oldest node every other time.
+Each bucket holds at most 16 nodes, of its distance alone, and the table holds no node twice.
+The answer to a FINDNODE is read against the nodes of the table taken by `logDistance`, not by their bucket.
+It has the nodes that answered a PING at the distances asked for, the own record first for distance 0, 16 at most, none twice, and `nodesMatch` takes it.
+Cut into NODES messages of 1 to 5 records, the messages hold the answer in order with the total in each, and `acceptNodes` keeps the first `limit` of them.
+Each fits one packet, and the reference reads each as it was written.
+
+At 20,000 cases both pass, in 346 seconds.
+With them the driver has 71 properties that pass and six that fail by design.
+
+The machine met three things that are no finding.
+
+- Two nodes that send a request to each other at once both answer a challenge, and each ends on the session of the other's handshake.
+  The two sessions do not agree, so neither answer opens, and each node sends a new challenge that the other ignores: it mirrors the nonce of an answer, not of a request.
+  A request sent before those challenges run out gets the same challenge again and no answer; one sent after is answered.
+  The texts say nothing of two handshakes that cross.
+  2.8% of the runs meet two sessions that do not agree, 13.0% have both nodes challenge the other, and every `settle` after them ends on one session.
+- A WHOAREYOU is masked under the first 16 bytes of the node ID that it goes to, so a node reads one made for another ID that shares them.
+  One bit changed in the last 16 bytes of the source ID of a request makes such a challenge.
+  The node that sent the request takes it and sends a handshake, which the other node drops: its challenge is kept under the other ID.
+- With the same 8 bytes at the end of every nonce, the nonce of an answer in one session can be that of a pending request under another key.
+  A challenge for the answer then starts a handshake for the request.
+  With 8 random bytes the chance is 2^-64 for each pair.
+
 ## The properties of the response stream were checked with faults
 
 Each fault was seeded in EthLib in place, the driver was built and run at 300 cases with `HEDGEHOG_ONLY=reqresp`, and the file was restored.
@@ -238,6 +298,29 @@ A run with a fault must fail, which says that a property reads that rule.
 | `encodeResponseChunk` leaves the context bytes out | each side reads the other, after 38 cases | a success with the context `a1a1a1a1`: the reference `invalid context` |
 
 The other properties named `reqresp` passed in each of those runs.
+
+## The properties of the discv5 node and of FINDNODE were checked with faults
+
+Each fault was seeded as above, and the driver was run at 1,000 cases with `HEDGEHOG_ONLY` set to the two properties.
+
+| Fault | The property that failed | The shrunk case |
+| --- | --- | --- |
+| `receiveWhoareyou` leaves the record out at `enr-seq` zero, as before #7229 | two nodes, after 24 cases | two nodes of number 0 that hold no record of each other, and one `settle`: the handshake leaves out the record that was asked for |
+| `handshakeKey` takes the key that the node holds before the record, as before #7230 | two nodes, after 4 cases | a node sends the record of another key to one that holds its key, and one `settle`: the handshake is answered |
+| `recordKey` does not check the signature of the record | two nodes, after 31 cases | a node sends its record with one bit of the signature changed, and one `settle`: the handshake is answered |
+| `receiveWhoareyou` starts the session at counter 0 | two nodes, after 20 cases | one `settle` with the same tail: the handshake and the next request are sealed under one key and nonce |
+| `receiveHandshake` keeps the challenge that a handshake answered | two nodes, after 354 cases | a request and its handshake that both arrive twice, with the same tail: two answers under one key and nonce |
+| `sendRequest` keeps the nonce of the next counter for its request | two nodes, after 59 cases | a handshake that is lost, then `settle`: the challenge mirrors no request, and the request is not answered |
+| a challenge is pending for 1,000,000 seconds | two nodes, after 56 cases | a challenge that is lost, then `settle`: the node sends the old challenge again, and the request is not answered |
+| `receiveWhoareyou` takes a WHOAREYOU of any nonce | two nodes, after 5 cases | a request, then a WHOAREYOU for no request: the node sends a handshake |
+| `findnodeResult` gives the nodes that never answered a PING | the answer to a FINDNODE, after 4 cases | one such node at distance 256: 1 record, the model 0 |
+| `findnodeResult` keeps 17 records | the answer to a FINDNODE, after 8 cases | 16 nodes and the own record, the distances 252, 0, 255, 256: 17 records, the model 16 |
+| `findnodeResult` reads a distance as often as it is asked for | the answer to a FINDNODE, after 15 cases | one node, the distances 254, 252, 252, 252, 252, 254: 2 records, the model 1 |
+| `findnodeResult` puts the own record last | the answer to a FINDNODE, after 2 cases | one node, the distances 255, 0: the own record is not first |
+| `splitRecords` cuts a last group of exactly `perMessage` records in two | the answer to a FINDNODE, after 6 cases | 9 records, one to a message: 10 messages, the model 9 |
+| `bucketIndex` numbers the buckets from the far end | the answer to a FINDNODE, after 1 case | one node: bucket 2 holds a node of another distance |
+
+In each run the other property of the two passed.
 
 ## The properties of addresses and peer IDs were checked with faults
 
@@ -353,6 +436,7 @@ Since #7096 the router answers with the PRUNE and its backoff, and the model of 
 
 - cramjam refuses a literal whose length takes one to four bytes when fewer than four bytes follow its tag (`01 f0 00 00`); the C++ reference and the format accept it, so the cramjam property leaves such blocks out.
 - The smallest discv5 packet is a WHOAREYOU packet, not a message packet; the size property built the wrong one.
+- The rule of the handshake record was first read from the number that the other node holds of the sender; a challenge made for another node ID has `enr-seq` 0 and is read all the same when the two IDs share their first 16 bytes, so the rule is now read from the `enr-seq` of the challenge that arrived.
 - The heartbeat may add `D_out` outbound peers after it fills a mesh to `D`; the command first asked for exactly `D`.
 - A yamux or mplex frame that crosses a reset is taken and dropped by the end that reset, as SOUNDNESS.md says; the machines first called that a disagreement.
 - The property of the ACK backlog first asked for 256 streams in the table at the end; the streams that were answered stay, so the table holds 256 and those.
@@ -375,7 +459,10 @@ This list is of the first round, and the decoders driver has since taken most of
 - `Libp2p/Multistream.lean` and `Upgrade.lean`; the byte codecs `Yamux.encode`/`decode` and `Mplex.encode`/`decode` (the machines use frames, not bytes).
 - `Noise/Identity.lean` (the libp2p payload and its authentication) and `Noise.frame`/`unframe`; a handshake with a changed message.
 - `Rlpx.makeAck`, `readAck`, `respond`, `finish`: only `auth`, ECIES, the secrets and the frames are compared.
-- `Discv5.makeWhoareyou`, `readWhoareyou`, `sealMessage`, `openMessage`, and `Discv4.recordSignedBy`.
+- `Discv5.makeWhoareyou`, `readWhoareyou`, `sealMessage` and `openMessage` against a reference: they run in the machine of the two nodes, where each node reads the other; and `Discv4.recordSignedBy`.
+- Of the discv5 node: a third node, a node that changes its endpoint, and the session cache and the store of challenges at their bound of 1024.
+- Of the node table: the flag of a node that is seen again, which `Bucket.insert` keeps, and the order of the answer to a FINDNODE past its first record, which the text leaves open.
+- `Enr.updateV4`, `Enr.newerThan` (#7252) and `talkResponse`.
 - Snappy copies with an offset above 65535 that are valid: they need more than 64 KiB of output, and the generator stays small.
 - The gossip subnets with the real `compute_shuffled_index`: the property passes a rotation as the shuffle to both sides.
 - The router with scores that change over time: `Gossip/Score.lean` and `Gossip/Scoring.lean`, the score function and the router that keeps it, have no property.
