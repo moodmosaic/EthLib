@@ -2,6 +2,7 @@ import Hedgehog
 import Support
 import Property.Networking.Addresses
 import Property.Networking.Codecs
+import Property.Networking.Discovery
 import Property.Networking.Gossip
 import Property.Networking.Identity
 import Property.Networking.Records
@@ -36,6 +37,7 @@ def main (args : List String) : IO UInt32 := do
     NetworkingProperty.Codecs.passing oracle cases ++
     NetworkingProperty.Records.passing oracle cases ++
     NetworkingProperty.Wire.passing oracle cases ++
+    NetworkingProperty.Discovery.passing oracle cases ++
     NetworkingProperty.Gossip.passing oracle cases ++
     NetworkingProperty.Responses.passing oracle cases ++
     NetworkingProperty.Addresses.passing oracle cases ++
